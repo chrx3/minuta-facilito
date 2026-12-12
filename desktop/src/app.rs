@@ -243,6 +243,7 @@ pub fn sign_out(s: &mut State) {
     s.data_loaded = false;
     s.notice = None;
     s.last_created = None;
+    discard(s);
 }
 
 // --- Data ------------------------------------------------------------------------------------

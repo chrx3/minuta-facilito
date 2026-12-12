@@ -41,8 +41,8 @@ impl BackendConfig {
     }
 }
 
-/// Where the app looks, in order: `$MINUTA_FACILITO_CONFIG`, next to the executable, then the
-/// user's config directory.
+/// Where the app looks, in order: `$MINUTA_FACILITO_CONFIG`, next to the executable, the current
+/// directory, then the user's config directory.
 pub fn candidates() -> Vec<PathBuf> {
     let mut out = Vec::new();
     if let Some(p) = std::env::var_os("MINUTA_FACILITO_CONFIG") {
@@ -51,6 +51,7 @@ pub fn candidates() -> Vec<PathBuf> {
     if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) {
         out.push(dir.join(FILE_NAME));
     }
+    out.push(PathBuf::from(FILE_NAME));
     if let Some(p) = user_config_path() {
         out.push(p);
     }

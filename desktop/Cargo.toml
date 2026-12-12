@@ -29,6 +29,9 @@ sha2 = "0.11.3"
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "time", "sync"] }
 zeroize = "1.9.2"
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Console"] }
+
 # Rune patches these crates in its own workspace; Cargo doesn't inherit [patch] from a git
 # dependency, so they are repeated here at the same rev (crates/rune/README.md, "Depending on Rune").
 [patch.crates-io]
@@ -44,3 +47,6 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 opt-level = 1
+
+[profile.release]
+strip = true

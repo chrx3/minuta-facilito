@@ -1,3 +1,7 @@
+// A release build on Windows is a GUI app (no console window behind it); subcommands attach to
+// the console of the terminal that started them so their output is still visible.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod app;
 mod audio;
 mod backend;
@@ -14,6 +18,9 @@ use app::State;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.len() > 1 {
+        attach_parent_console();
+    }
     match args.get(1).map(String::as_str) {
         Some("import-config") => match backend::config::import_command(&args[2..]) {
             Ok(path) => println!("Configuración guardada en {}", path.display()),
@@ -37,6 +44,18 @@ fn main() {
         _ => run_app(),
     }
 }
+
+#[cfg(windows)]
+fn attach_parent_console() {
+    use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
+    // SAFETY: plain Win32 call with no pointers; failing (no parent console) is harmless.
+    unsafe {
+        AttachConsole(ATTACH_PARENT_PROCESS);
+    }
+}
+
+#[cfg(not(windows))]
+fn attach_parent_console() {}
 
 fn run_app() {
     #[cfg(target_os = "macos")]

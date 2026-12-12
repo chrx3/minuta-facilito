@@ -21,7 +21,7 @@ sequenceDiagram
     participant TRANS as Lambda transcribe-chunk<br/>(xN, Map en paralelo)
     participant BED1 as Amazon Bedrock<br/>Mistral Voxtral Small
     participant SUM as Lambda<br/>summarize-meeting
-    participant BED2 as Amazon Bedrock<br/>Claude Sonnet 4.6
+    participant BED2 as Amazon Bedrock<br/>gpt-oss-120b
     participant DDB as Amazon DynamoDB
 
     U->>NAV: Inicia la grabación (Yo y, si aplica, Ellos)
@@ -63,7 +63,7 @@ Pasos clave, con referencia al código:
 2. **Subida mientras grabas.** Cada tramo se sube a S3 con `uploadData` a `meetings/{identityId}/{meetingId}/{índice}-{mic|sys}.wav` (índice con padding de 4 dígitos). Al terminar, la UI espera a que concluyan las subidas en curso antes de disparar el proceso.
 3. **Arranque (`start-processing/handler.ts`).** La mutación `processMeeting` llega a esta Lambda, que valida: llamante autenticado (`sub` de Cognito), formato de `identityId`, que la reunión sea del llamante (el `owner` de Amplify empieza con su `sub`), estado `RECORDING`, límite de 10 reuniones procesadas por día y máximo de 240 tramos. Después lista el prefijo en S3, marca la reunión `PROCESSING` y arranca la máquina de estados con la lista de objetos.
 4. **Transcripción (`transcribe-chunk/handler.ts`).** Step Functions recorre la lista con un estado `Map` de concurrencia máxima 8 y llama a esta Lambda por tramo, con hasta 3 reintentos y backoff exponencial. Cada invocación descarga un WAV, lo manda en base64 a Voxtral con un prompt estricto («transcribe literalmente, sin comentarios; si no hay voz, responde exactamente `[silencio]`»), y devuelve `{ index, track, text }`.
-5. **Minuta (`summarize-meeting/handler.ts`).** La Lambda ordena los segmentos por índice y pista, los formatea como `[mm:ss] Yo/Ellos: texto` y los envía a Claude Sonnet 4.6 vía Converse, forzando la herramienta `guardar_minuta` con un esquema JSON (titulo, resumen de 3 a 6 frases, decisiones, hablantes con nombre probable, turnos de transcripción limpia y tareas con título, responsable y fecha `YYYY-MM-DD`). Guarda el resultado en la reunión, crea las tareas como `TODO` con `source = MEETING` y registra una `Activity` de sistema por cada una.
+5. **Minuta (`summarize-meeting/handler.ts`).** La Lambda ordena los segmentos por índice y pista, los formatea como `[mm:ss] Yo/Ellos: texto` y los envía a gpt-oss-120b (`openai.gpt-oss-120b-1:0`, on-demand en `us-east-2`, sin perfil de inferencia `us.`) vía Converse, con temperatura 0 (`inferenceConfig.maxTokens: 8000, temperature: 0`) y `reasoning_effort: 'high'` en `additionalModelRequestFields`. Al mensaje le suma la fecha de la reunión con su día de la semana junto a la fecha (p. ej. `sábado 2026-12-12`, calculado al mediodía UTC para no correrse de día por zona horaria) y, cuando ningún segmento de micrófono trae texto, una nota explícita de que la reunión no tiene pista «Yo» y de que no use «Yo» como hablante ni como responsable. Fuerza la herramienta `guardar_minuta` con un esquema JSON (título, resumen de 3 a 6 frases, decisiones, **tareas antes que la transcripción**, hablantes con nombre probable, turnos de transcripción limpia y tareas con título, responsable y fecha `YYYY-MM-DD`). Guarda el resultado en la reunión y crea cada tarea como `TODO` con `source = MEETING`, registrando una `Activity` de sistema por tarea. Tanto en `Task.create` como en `Activity.create` el `owner` se pasa explícito —el que `start-processing` propaga por Step Functions hasta esta Lambda— para que el pipeline cree las tareas y su actividad a nombre del dueño de la reunión.
 6. **Tiempo real.** `MeetingView` y `BoardView` usan `observeQuery` de AppSync: en cuanto DynamoDB cambia, la minuta aparece y las tareas entran al tablero sin recargar.
 
 Errores: tanto el `Map` de transcripción como el resumen tienen `addCatch` hacia una invocación de `summarize-meeting` en modo `error`, que marca la reunión `ERROR` con el mensaje «No pudimos procesar la reunión. Intenta grabarla de nuevo.». La máquina de estados tiene timeout de 15 minutos y logs en CloudWatch (nivel ERROR, retención de 1 mes).
@@ -88,7 +88,7 @@ La mutación `processMeeting(meetingId, identityId)` es la única puerta de entr
 - **Latencia percibida y paralelismo.** Con 30 s por tramo, una reunión de 60 minutos (×2 pistas) suma hasta 240 invocaciones que Step Functions ejecuta con concurrencia 8: la transcripción tarda poco más que el tramo más lento, no que la suma de todos.
 - **Frontier de tokens por llamada.** El prompt de transcripción limita la respuesta a 1200 tokens (~1 minuto de habla densa). Un tramo de 30 s entra cómodamente, con margen, y el modelo devuelve el texto completo sin truncar.
 - **Reintento barato y localizado.** Si un tramo falla, se reintenta solo ese tramo (3 intentos), no la reunión entera.
-- **Costo del trade-off:** se pierde contexto entre tramos. Se mitiga porque la segunda etapa (Claude) recibe la transcripción completa y ordenada, y porque cada tramo conserva su índice temporal (`mm:ss`) y su pista.
+- **Costo del trade-off:** se pierde contexto entre tramos. Se mitiga porque la segunda etapa (gpt-oss-120b) recibe la transcripción completa y ordenada, y porque cada tramo conserva su índice temporal (`mm:ss`) y su pista.
 
 ### ¿Por qué WAV de 16 kHz mono, codificado en el navegador?
 
@@ -100,7 +100,8 @@ La mutación `processMeeting(meetingId, identityId)` es la única puerta de entr
 ### ¿Por qué dos pistas «Yo» / «Ellos» en vez de diarización?
 
 - **La diarización automática falló en pruebas.** Pedirle a Voxtral que separara hablantes hacía que **inventara frases**: el modelo alucinaba diálogos completos atribuidos a personas inexistentes. Para una minuta eso es inaceptable: un error de transcripción se corrige; una frase inventada parece evidencia.
-- **Dos pistas físicas son fiables.** El micrófono siempre es «Yo» y el audio del sistema siempre es «los demás»: esa separación es exacta por construcción, sin inferencia. La diarización fina dentro de «Ellos» se delega a Claude Sonnet 4.6, que ya trabaja sobre texto: separa a «Persona 1», «Persona 2» usando el contexto (cuando alguien es nombrado, se presenta o responde) e indica el nombre probable o `null`, con instrucción explícita de no inventar contenido y de omitir fragmentos que parezcan alucinaciones.
+- **Dos pistas físicas son fiables.** El micrófono siempre es «Yo» y el audio del sistema siempre es «los demás»: esa separación es exacta por construcción, sin inferencia. La diarización fina dentro de «Ellos» se delega a gpt-oss-120b, que ya trabaja sobre texto: separa a «Persona 1», «Persona 2» usando el contexto (cuando alguien es nombrado, se presenta o responde) e indica el nombre probable o `null`, con instrucción explícita de no inventar contenido y de omitir fragmentos que parezcan alucinaciones.
+- **Voxtral también puede alucinar, pero en otro lugar.** En tramos muy cortos o con voz sintética puede inventar texto sin relación con la conversación. Se mitiga omitiendo silencios (el navegador no sube esos tramos) y pidiendo al modelo de la minuta que descarte los fragmentos que no tengan relación con la conversación.
 - **Costo del trade-off:** dentro de «Ellos» las voces llegan mezcladas y la atribución por contexto puede fallar si nadie nombra a nadie. Es una limitación declarada; la diarización real por voz es trabajo futuro (ver README).
 
 ### ¿Por qué Step Functions y no una sola Lambda?
@@ -118,7 +119,19 @@ La mutación `processMeeting(meetingId, identityId)` es la única puerta de entr
 
 ### Por qué Voxtral y no Amazon Transcribe
 
-Amazon Transcribe está bloqueado en el plan gratuito de esta cuenta de AWS, así que no era una opción real para la hackathon. Voxtral Small en Bedrock lo reemplaza: acepta el WAV de 30 s, transcribe en español con un prompt literal estricto y cuesta ~USD 0,007 por hora de audio. La separación voz→texto (Voxtral) y texto→minuta (Claude) además permite abaratar cada etapa por separado.
+Amazon Transcribe está bloqueado en el plan gratuito de esta cuenta de AWS, así que no era una opción real para la hackathon. Voxtral Small en Bedrock lo reemplaza: acepta el WAV de 30 s, transcribe en español con un prompt literal estricto y cuesta ~USD 0,007 por hora de audio. La separación voz→texto (Voxtral) y texto→minuta (gpt-oss-120b) además permite abaratar cada etapa por separado.
+
+### Elección del modelo de la minuta
+
+Los modelos de Anthropic en esta cuenta exigen completar antes un formulario de caso de uso de Bedrock, así que la minuta no podía depender de uno de ellos para la entrega. Comparamos cinco modelos sobre la misma reunión de prueba: Amazon Nova 2 Lite, Amazon Nova Pro, Qwen3 235B, Mistral Large 3 y gpt-oss-120b (`openai.gpt-oss-120b-1:0`, el modelo open-weight de OpenAI servido por Amazon Bedrock on-demand en `us-east-2`).
+
+- **El ganador fue gpt-oss-120b.** Separó bien a los hablantes por contexto, extrajo las 3 tareas con el responsable correcto, convirtió «el miércoles» a la fecha correcta (2026-12-16; la reunión de prueba fue el sábado 2026-12-12, por eso al mensaje se le suma el día de la semana junto a la fecha) y omitió una frase alucinada por el transcriptor.
+- **Los modelos Nova se quedaron atrás:** calcularon mal las fechas relativas y mezclaron hablantes.
+- **Hallazgo aplicable a todos:** poner `tasks` antes de `transcript` en el esquema de salida mejoró la extracción de tareas en todos los modelos comparados, porque el modelo decide compromisos y responsables antes de gastar tokens reescribiendo la transcripción completa. Por eso el esquema de `guardar_minuta` ordena título, resumen, decisiones, tareas, hablantes y recién después la transcripción.
+- **Costo:** a precio oficial en `us-east-2`, gpt-oss-120b cuesta USD 0,15 por millón de tokens de entrada y USD 0,60 por millón de salida → la minuta de una reunión de una hora ≈ USD 0,005. Sumada la transcripción de Voxtral (~USD 0,007 por hora), el total es ≈ **USD 0,01 por hora de reunión**.
+- **Permiso IAM mínimo:** como el modelo se invoca on-demand en `us-east-2` y no por un perfil de inferencia `us.`, el permiso de `summarize-meeting` es solo `arn:aws:bedrock:us-east-2::foundation-model/openai.gpt-oss-120b-1:0`.
+
+**Prueba de punta a punta medida:** reunión ficticia de 39 s con 3 voces; del disparo del pipeline a la minuta lista ≈ 17 s. Tareas generadas: «Conectar el filtro con la API» (Juan, 2026-12-16), «Revisar sensor de la estación» (Pedro, 2026-12-13) y «Preparar el informe para el cliente» (Ana).
 
 ## El servidor MCP (en construcción)
 

@@ -7,7 +7,7 @@
 - URL pública: https://main.d32v0mfvwuzke0.amplifyapp.com — sesión iniciada y micrófono funcionando.
 - Navegador Chrome o Edge (solo ahí funciona grabar «Ellos»); a mano el diálogo de compartir pantalla con «Compartir audio» activado.
 - El tramo MCP de la demo (3:15–3:55) requiere el servidor MCP desplegado y el agente (Claude Code) conectado con tu token personal. Si al momento de grabar el MCP aún no está listo, graba el video sin ese tramo y avísalo al jurado como «en construcción»; no guiones una demo que en pantalla no ocurre.
-- La reunión ficticia siguiente dura ~75–90 segundos leída en voz natural. Al detener la grabación, el procesamiento real puede tardar lo suyo: usa un corte honesto al estado «Procesando…» y vuelve con la minuta ya lista (sin fingir que fue instantáneo).
+- La reunión ficticia siguiente dura ~75–90 segundos leída en voz natural. Al detener la grabación, el procesamiento real puede tardar lo suyo: usa un corte honesto al estado «Procesando…» y vuelve con la minuta ya lista (sin fingir que fue instantáneo). Como referencia medida en una prueba distinta (reunión ficticia de 39 s con 3 voces), del disparo del pipeline a la minuta lista pasaron ≈ 17 s, con las 3 tareas y sus responsables ya extraídos.
 
 ---
 
@@ -33,7 +33,7 @@
 
 **Locución (45 s):**
 
-> «El navegador sube el audio en tramos de treinta segundos a Amazon S3, omitiendo los silencios. Una mutación dispara AWS Step Functions, que transcribe los tramos en paralelo con Mistral Voxtral Small en Amazon Bedrock. Después, Claude Sonnet 4.6 redacta la minuta y crea las tareas en DynamoDB vía AppSync, y el tablero se actualiza solo. Todo corre en la Región us-east-2, con Cognito, Amplify Hosting y Lambda… y cuesta alrededor de diez centavos de dólar por reunión de una hora. La siguiente pieza, en construcción, es un servidor MCP en Lambda y API Gateway para que los agentes consulten y actualicen el mismo tablero.»
+> «El navegador sube el audio en tramos de treinta segundos a Amazon S3, omitiendo los silencios. Una mutación dispara AWS Step Functions, que transcribe los tramos en paralelo con Mistral Voxtral Small en Amazon Bedrock. Después, gpt-oss-120b —el modelo abierto de OpenAI en Amazon Bedrock— redacta la minuta y crea las tareas en DynamoDB vía AppSync, y el tablero se actualiza solo. Todo corre en la Región us-east-2, con Cognito, Amplify Hosting y Lambda… y cuesta alrededor de un centavo de dólar por hora de reunión. La siguiente pieza, en construcción, es un servidor MCP en Lambda y API Gateway para que los agentes consulten y actualicen el mismo tablero.»
 
 ## 1:45–4:00 · Demo en vivo (2:15)
 
@@ -107,7 +107,7 @@ Personas: **Lucía** (tú, «Yo», PM), **Marco** (desarrollador, «Ellos») y *
 
 **Locución (30 s):**
 
-> «Minuta Facilito: grabas en el navegador, Amazon Bedrock transcribe y redacta, y tus tareas quedan en un tablero que se actualiza solo y que tus agentes de IA también pueden trabajar. Sin instalaciones, con el audio borrándose a los siete días y un costo de diez centavos por reunión. Tus reuniones, por fin, terminan en algo. Pruébalo en la URL en pantalla.»
+> «Minuta Facilito: grabas en el navegador, Amazon Bedrock transcribe y redacta, y tus tareas quedan en un tablero que se actualiza solo y que tus agentes de IA también pueden trabajar. Sin instalaciones, con el audio borrándose a los siete días y un costo de alrededor de un centavo de dólar por hora de reunión. Tus reuniones, por fin, terminan en algo. Pruébalo en la URL en pantalla.»
 
 ---
 

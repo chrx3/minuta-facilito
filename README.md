@@ -16,11 +16,11 @@ Las reuniones de trabajo generan acuerdos, pero esos acuerdos suelen quedarse en
 ## La solución
 
 - **Graba desde el navegador, en dos pistas.** La pista «Yo» es tu micrófono y la pista «Ellos» es el audio del sistema (la ventana de Zoom, Meet o Teams vía `getDisplayMedia`). También puedes subir un archivo de audio o video. No hace falta instalar nada.
-- **La IA transcribe y redacta la minuta.** Mistral Voxtral Small en Amazon Bedrock convierte cada tramo de audio en texto, en paralelo. Después, Claude Sonnet 4.6 ordena el diálogo, separa a las personas de la pista «Ellos» por contexto, corrige errores evidentes y produce: resumen, decisiones, transcripción limpia con hablantes inferidos y tareas con responsable y fecha límite.
+- **La IA transcribe y redacta la minuta.** Mistral Voxtral Small en Amazon Bedrock convierte cada tramo de audio en texto, en paralelo. Después, gpt-oss-120b (`openai.gpt-oss-120b-1:0`, el modelo open-weight de OpenAI servido por Amazon Bedrock on-demand en `us-east-2`) ordena el diálogo, separa a las personas de la pista «Ellos» por contexto, corrige errores evidentes y produce: resumen, decisiones, transcripción limpia con hablantes inferidos y tareas con responsable y fecha límite.
 - **Las tareas van directo a tu tablero.** Cada tarea acordada aparece en un tablero personal organizado por proyecto, con columnas Pendiente / En progreso / Hecho, y se actualiza en tiempo real sin recargar la página.
 - **Un ciclo cerrado con agentes de IA (en construcción).** Un servidor MCP (Model Context Protocol) sobre Lambda + API Gateway, con token personal, permitirá que agentes como Claude Code, Cursor o Codex consulten tus proyectos, tareas y reuniones, y actualicen el estado de las tareas. Cuando un agente trabaja, el tablero se actualiza solo y muestra la actividad con el prefijo `🤖`. Así, la reunión deja de ser un documento muerto: se convierte en trabajo que un agente puede ejecutar y cuyo avance tú ves.
 - **Chat con el agente dentro de la web (en construcción).** Un asistente en la propia app usará las mismas herramientas MCP para responder sobre tus reuniones y mover tareas conversando.
-- **Costo por reunión casi cero.** La transcripción cuesta ~USD 0,007 por hora de audio y la minuta ~USD 0,10 por reunión de una hora (ver [Costos y controles](#costos-y-controles)). El audio se borra solo a los 7 días.
+- **Costo por reunión casi cero.** La transcripción cuesta ~USD 0,007 por hora de audio y la minuta ~USD 0,005 por reunión de una hora, unos **USD 0,01 por hora de reunión** en total (ver [Costos y controles](#costos-y-controles)). El audio se borra solo a los 7 días.
 
 ## Demo
 
@@ -33,6 +33,8 @@ Las reuniones de trabajo generan acuerdos, pero esos acuerdos suelen quedarse en
 ## Arquitectura
 
 Todo corre en la Región `us-east-2`. El flujo completo es: grabación en el navegador → audio en S3 → API de Amplify Data → Lambda que inicia el pipeline → Step Functions transcribe en paralelo → Lambda redacta la minuta → AppSync/DynamoDB alimentan el tablero en tiempo real → (en construcción) servidor MCP para agentes de IA.
+
+**Prueba de punta a punta medida:** con una reunión ficticia de 39 s y 3 voces, del disparo del pipeline a la minuta lista pasaron ≈ 17 s. Las tareas generadas fueron «Conectar el filtro con la API» (Juan, 2026-12-16), «Revisar sensor de la estación» (Pedro, 2026-12-13) y «Preparar el informe para el cliente» (Ana).
 
 ```mermaid
 flowchart LR
@@ -53,7 +55,7 @@ flowchart LR
         TRANS["Lambda transcribe-chunk<br/>×N en paralelo, máx. 8 a la vez"]
         SUM["Lambda summarize-meeting<br/>redacta la minuta y crea las tareas"]
         BED1["Amazon Bedrock<br/>Mistral Voxtral Small<br/>voz a texto"]
-        BED2["Amazon Bedrock<br/>Claude Sonnet 4.6<br/>minuta y tareas"]
+        BED2["Amazon Bedrock<br/>gpt-oss-120b<br/>minuta y tareas"]
         HOST["AWS Amplify Hosting<br/>URL pública + CI/CD desde GitHub"]
         CW["Amazon CloudWatch<br/>logs del pipeline"]
         S3 --> START
@@ -91,7 +93,7 @@ Detalle del pipeline y decisiones técnicas: [`docs/arquitectura.md`](docs/arqui
 | AWS Lambda (`start-processing`, `transcribe-chunk`, `summarize-meeting`) | Valida y arranca el proceso; transcribe un tramo; redacta la minuta con Bedrock | Funciones cortas y de un solo propósito, escalan con el número de tramos y solo se paga por invocación |
 | AWS Step Functions | Orquesta el pipeline: Map en paralelo para transcribir, reintentos por etapa y manejo de errores centralizado | Una sola Lambda debería esperar a terminar de transcribir N tramos, con timeouts y reintentos hechos a mano; la máquina de estados lo hace declarativo y observable |
 | Amazon Bedrock — Mistral Voxtral Small | Transcribe cada tramo de 30 s (voz a texto) | Acepta audio WAV directamente y cuesta ~USD 0,007/hora. Amazon Transcribe está bloqueado en el plan gratuito de esta cuenta, así que Voxtral reemplaza esa pieza y además separa el costo fijo de la transcripción del costo de redacción |
-| Amazon Bedrock — Claude Sonnet 4.6 (perfil `us.`) | Redacta la minuta estructurada: resumen, decisiones, hablantes por contexto, transcripción limpia y tareas | Conversación larga y salida estructurada forzada por herramienta (`guardar_minuta`). El perfil de inferencia `us.` permite invocarlo desde `us-east-2` aunque el modelo se sirva en otra Región de EE. UU. |
+| Amazon Bedrock — gpt-oss-120b (`openai.gpt-oss-120b-1:0`, on-demand en `us-east-2`, sin perfil de inferencia `us.`) | Redacta la minuta estructurada: resumen, decisiones, hablantes por contexto, transcripción limpia y tareas | Modelo open-weight de OpenAI servido por Bedrock on-demand en `us-east-2`. Se invoca vía Converse con temperatura 0 y `reasoning_effort: 'high'`, y la salida estructurada se fuerza con la herramienta `guardar_minuta` (con `tasks` antes de `transcript` en el esquema). Fue el mejor de los modelos probados separando hablantes, extrayendo tareas y resolviendo fechas relativas (ver [`docs/arquitectura.md`](docs/arquitectura.md)) |
 | Amazon API Gateway + Lambda (MCP) | **(En construcción)** Expone el servidor MCP que consultan los agentes | API Gateway da una URL HTTPS pública y autenticación por token personal sin gestionar un servidor permanente; reutiliza la misma capa de datos |
 | AWS Budgets | **(Control de cuenta)** Alertas de gasto | Avisa antes de que un error de configuración se convierta en factura; complementa los límites duros dentro de la app (10 reuniones/día, 60 min por reunión) |
 | Amazon CloudWatch | Logs de las Lambdas y de la máquina de estados (solo errores, retención 1 mes) | Diagnóstico del pipeline sin exponer el audio ni las transcripciones en los logs |
@@ -110,8 +112,9 @@ En resumen: cualquier equipo que se reúne para acordar trabajo deja de depender
 
 Precios oficiales de referencia en `us-east-2`:
 
-- **Transcripción:** Mistral Voxtral Small, USD 0,10 por millón de tokens de entrada. A ~19 tokens por segundo de audio, una hora cuesta **~USD 0,007**.
-- **Minuta:** Claude Sonnet 4.6 vía el perfil de inferencia `us.`, USD 3,30 / 16,50 por millón de tokens (entrada/salida) → **~USD 0,10 por reunión de una hora**.
+- **Transcripción:** Mistral Voxtral Small → **~USD 0,007 por hora de audio**.
+- **Minuta:** gpt-oss-120b (`openai.gpt-oss-120b-1:0`, on-demand en `us-east-2`), USD 0,15 por millón de tokens de entrada y USD 0,60 por millón de salida → **~USD 0,005 por reunión de una hora**.
+- **Total:** ≈ **USD 0,01 por hora de reunión** (transcripción + minuta).
 - **Resto del pipeline:** Lambda, Step Functions, DynamoDB y S3 quedan dentro del uso gratuito para el volumen de una demo.
 
 Controles de costo y abuso, aplicados del lado del servidor:
@@ -129,7 +132,7 @@ Controles de costo y abuso, aplicados del lado del servidor:
 - **Autorización por dueño en los datos.** Project, Meeting, Task y Activity usan `allow.owner()`: cada usuario solo ve y modifica sus propios registros. La mutación `processMeeting` exige usuario autenticado y, además, la Lambda `start-processing` verifica que la reunión pertenezca al llamante (`owner` empieza con su `sub`) antes de procesarla.
 - **Audio aislado por carpeta de identidad.** Los tramos solo se escriben bajo `meetings/{identityId}/{meetingId}/…`, con acceso de Storage limitado a la identidad dueña (`allow.entity('identity')`). Nadie puede listar el audio de otro usuario desde la app.
 - **Expiración automática del audio.** Regla de ciclo de vida de S3: todo lo que entra en `meetings/` se borra a los 7 días. La minuta y las tareas (texto) permanecen en DynamoDB bajo control del dueño.
-- **Permisos mínimos en Bedrock.** Cada Lambda solo puede invocar el modelo exacto que usa: `transcribe-chunk` solo el ARN de Voxtral Small en la Región; `summarize-meeting` solo el perfil `us.anthropic.claude-sonnet-4-6` y sus modelos destino (`us-east-1`, `us-east-2`, `us-west-2`), porque el perfil `us.` puede enrutar entre Regiones de EE. UU. Sin permisos de Bedrock amplios ni de otros servicios de IA.
+- **Permisos mínimos en Bedrock.** Cada Lambda solo puede invocar el modelo exacto que usa: `transcribe-chunk` solo el ARN de Voxtral Small en la Región; `summarize-meeting` solo `arn:aws:bedrock:us-east-2::foundation-model/openai.gpt-oss-120b-1:0` (on-demand en `us-east-2`, sin perfil de inferencia `us.`). Sin permisos de Bedrock amplios ni de otros servicios de IA.
 - **Acceso acotado a S3 por función.** `transcribe-chunk` solo lee `meetings/*`; `start-processing` solo lista el bucket bajo ese prefijo y solo puede iniciar la máquina de estados.
 - **Sin secretos en el repo.** Las credenciales van en el perfil de AWS local / en el entorno de Amplify; el backend se despliega por código (CDK) sin claves versionadas.
 
@@ -139,7 +142,7 @@ Requisitos:
 
 - **Node.js 22** (es la versión que usa `amplify.yml` en CI).
 - **Cuenta AWS con un perfil configurado** (CLI de AWS o `aws configure`) en la Región `us-east-2`.
-- **Acceso en Amazon Bedrock a dos modelos** en `us-east-2`: Mistral Voxtral Small (`mistral.voxtral-small-24b-2507`) y Claude Sonnet 4.6 vía el perfil de inferencia `us.anthropic.claude-sonnet-4-6`. Sin este acceso, la transcripción y la minuta no pueden ejecutarse.
+- **Acceso en Amazon Bedrock a dos modelos** en `us-east-2`: Mistral Voxtral Small (`mistral.voxtral-small-24b-2507`) y gpt-oss-120b (`openai.gpt-oss-120b-1:0`, on-demand en `us-east-2`, sin perfil de inferencia `us.`). Sin este acceso, la transcripción y la minuta no pueden ejecutarse.
 
 ```bash
 git clone https://github.com/chrx3/minuta-facilito.git
@@ -195,7 +198,7 @@ minuta-facilito/
 │       ├── shared/models.ts         # IDs de modelos Bedrock y límites (10/día, 60 min)
 │       ├── start-processing/        # Valida límites y arranca Step Functions
 │       ├── transcribe-chunk/        # Transcribe UN tramo con Voxtral
-│       └── summarize-meeting/       # Redacta la minuta con Claude y crea las tareas
+│       └── summarize-meeting/       # Redacta la minuta con gpt-oss-120b y crea las tareas
 ├── src/
 │   ├── lib/
 │   │   ├── audio.ts             # Grabadora 16 kHz mono, tramos de 30 s, detección de silencio, WAV
@@ -216,7 +219,8 @@ minuta-facilito/
 
 **Limitaciones actuales (transparentes, a propósito):**
 
-- **Sin diarización real dentro de la pista «Ellos».** Todas las demás personas llegan mezcladas en una sola pista; Claude Sonnet 4.6 las separa por contexto (nombres, respuestas, presentaciones) y puede equivocarse. Nunca se le pide a Voxtral que separe hablantes: en las pruebas inventaba frases, así que esa separación se delegó al modelo de lenguaje, que trabaja sobre texto ya transcrito.
+- **Sin diarización real dentro de la pista «Ellos».** Todas las demás personas llegan mezcladas en una sola pista; gpt-oss-120b las separa por contexto (nombres, respuestas, presentaciones) y puede equivocarse. Nunca se le pide a Voxtral que separe hablantes: en las pruebas inventaba frases, así que esa separación se delegó al modelo de lenguaje, que trabaja sobre texto ya transcrito.
+- **Voxtral puede alucinar en tramos muy cortos o con voz sintética.** Se mitiga omitiendo silencios (el navegador ni siquiera sube los tramos en silencio) y pidiendo al modelo de la minuta que descarte los fragmentos sin relación con la conversación.
 - **Tablero personal, sin equipos.** No hay invitación ni proyectos compartidos: cada usuario ve solo lo suyo (`allow.owner()`). Tampoco hay edición manual de tareas desde la web más allá de mover su estado; crear tareas a mano llegará con el MCP.
 - **Servidor MCP y chat en construcción.** El diseño (herramientas y token personal) está definido y el modelo de datos ya soporta actividad de agentes, pero aún no están desplegados.
 - **Límites duros de demo:** 60 minutos por reunión (la grabadora se detiene sola), 10 reuniones procesadas por día por usuario y tramos de menos de 1 segundo o en silencio que se descartan.

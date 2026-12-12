@@ -2,6 +2,8 @@
 
 Cinco escenarios concretos. Todos los nombres, empresas y datos son ficticios y sirven solo para ilustrar el flujo. Las marcas «(MCP)» indican pasos del servidor MCP, que está en construcción: el resto del flujo ya funciona hoy.
 
+Nota técnica breve: en todos los escenarios la minuta y las tareas las redacta gpt-oss-120b (`openai.gpt-oss-120b-1:0`) en Amazon Bedrock sobre la transcripción de Mistral Voxtral Small, a un costo total de ≈ USD 0,01 por hora de reunión. Las tareas se crean a nombre del dueño de la reunión (`owner` explícito en el pipeline), así que aparecen directamente en su tablero personal.
+
 ## 1. Equipo de desarrollo: daily y planning con un agente que toma tareas
 
 **Contexto.** Un equipo de 4 personas desarrolla una aplicación interna. Cada mañana hacen una daily de 15 minutos y los lunes una sesión de planning. El problema clásico: de la daily salen cinco compromisos («yo arreglo el login», «hay que subir el seed de datos») que dos días después nadie recuerda. Quieren que el trabajo acordado se convierta en tareas visibles y que su agente de código (Claude Code) pueda ir cerrándolas.

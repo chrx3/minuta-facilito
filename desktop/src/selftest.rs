@@ -92,6 +92,8 @@ pub fn record(args: &[String]) -> Result<(), String> {
     let seconds: u64 = args.first().and_then(|s| s.parse().ok()).unwrap_or(10);
     let recorder = Recorder::start(true, |event| match event {
         AudioEvent::Chunk(c) => println!("bloque {:?} desde {} ms, {} bytes", c.track, c.start_ms, c.wav.len()),
+        AudioEvent::Reconnecting(t) => println!("reconectando {t:?}…"),
+        AudioEvent::Reconnected(t) => println!("reconectado {t:?}"),
         AudioEvent::SysLost(e) => println!("se perdió el audio del sistema: {e}"),
         AudioEvent::MicError(e) => println!("error de micrófono: {e}"),
     })?;

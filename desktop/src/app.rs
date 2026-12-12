@@ -86,6 +86,9 @@ pub struct State {
     pub level_mic: f32,
     pub level_sys: f32,
     pub recording_sys: bool,
+    /// Tracks whose stream died and is being rebuilt.
+    pub reconnecting_mic: bool,
+    pub reconnecting_sys: bool,
     /// Whether the microphone has delivered any non-zero sample in this recording.
     pub mic_heard: bool,
     pub uploaded: usize,
@@ -132,6 +135,8 @@ impl State {
             level_mic: 0.0,
             level_sys: 0.0,
             recording_sys: false,
+            reconnecting_mic: false,
+            reconnecting_sys: false,
             mic_heard: false,
             uploaded: 0,
             rec_error: None,
@@ -372,6 +377,8 @@ pub fn start_recording(s: &mut State) {
                 s.elapsed = 0;
                 s.uploaded = 0;
                 s.mic_heard = false;
+                s.reconnecting_mic = false;
+                s.reconnecting_sys = false;
                 set_target(&uploads, &session, &rt, &handle, s.generation, meeting_id, identity_id);
                 start_ticker(s, levels);
             }
@@ -402,12 +409,26 @@ fn event_sink(
                 None => u.queued.push(chunk),
             }
         }
+        AudioEvent::Reconnecting(track) | AudioEvent::Reconnected(track) => {
+            let on = matches!(event, AudioEvent::Reconnecting(_));
+            handle.update_if(move |s, _| {
+                if s.generation != generation {
+                    return false;
+                }
+                match track {
+                    Track::Mic => s.reconnecting_mic = on,
+                    Track::Sys => s.reconnecting_sys = on,
+                }
+                true
+            });
+        }
         AudioEvent::SysLost(e) => {
             handle.update_if(move |s, _| {
                 if s.generation != generation {
                     return false;
                 }
                 s.recording_sys = false;
+                s.reconnecting_sys = false;
                 s.rec_notice = Some(format!("Se perdió el audio de los demás ({e}). Sigo grabando solo tu micrófono."));
                 true
             });
@@ -417,7 +438,8 @@ fn event_sink(
                 if s.generation != generation {
                     return false;
                 }
-                s.rec_notice = Some(format!("Problema con el micrófono: {e}"));
+                s.reconnecting_mic = false;
+                s.rec_notice = Some(format!("Se perdió el micrófono ({e}). Conéctalo de nuevo y vuelve a grabar."));
                 true
             });
         }

@@ -352,9 +352,9 @@ fn shown(level: f32) -> f32 {
     (level.sqrt() * 1.15).min(1.0)
 }
 
-fn meter(t: &Tokens, key: &str, name: &str, level: f32) -> El {
+fn meter(t: &Tokens, key: &str, name: &str, level: f32, note: Option<&str>) -> El {
     let width = 260.0;
-    row()
+    let r = row()
         .gap(10.0)
         .center_y()
         .child(text(name.to_string()).font(STRONG).color(t.text).w(48.0))
@@ -367,7 +367,11 @@ fn meter(t: &Tokens, key: &str, name: &str, level: f32) -> El {
                 .radius(4.0)
                 .fill(t.surface_3)
                 .child(el().key(format!("{key}-bar")).w(width * shown(level)).h(8.0).radius(4.0).fill(t.accent)),
-        )
+        );
+    match note {
+        Some(n) => r.child(text(n.to_string()).key(format!("{key}-note")).role("status").font(SMALL).color(t.muted)),
+        None => r,
+    }
 }
 
 fn recording_live(s: &State, t: &Tokens, k: &Kit) -> El {
@@ -403,11 +407,16 @@ fn recording_live(s: &State, t: &Tokens, k: &Kit) -> El {
                 .child(el().h(4.0).grow(progress).radius(2.0).fill(t.rec))
                 .child(el().h(4.0).grow(1.0 - progress)),
         )
-        .child(meter(t, "meter-mic", "Yo", s.level_mic));
+        .child(meter(t, "meter-mic", "Yo", s.level_mic, s.reconnecting_mic.then_some("Reconectando tu micrófono…")));
     if s.recording_sys {
-        c = c.child(meter(t, "meter-sys", "Ellos", s.level_sys));
+        c = c.child(meter(t, "meter-sys", "Ellos", s.level_sys, s.reconnecting_sys.then_some("Reconectando el audio de los demás…")));
     }
-    c = c.child(muted(t, format!("{} tramos con voz subidos · máximo {MAX_MINUTES} minutos", s.uploaded)));
+    let uploaded = match s.uploaded {
+        // Blocks close when the other side speaks or after 30 s of voice, so the first takes a while.
+        0 => "Los tramos con voz se suben cuando cambia quien habla o cada 30 s de voz".to_string(),
+        n => format!("{n} tramos con voz subidos"),
+    };
+    c = c.child(muted(t, format!("{uploaded} · máximo {MAX_MINUTES} minutos")));
     if let Some(n) = &s.rec_notice {
         c = c.child(Callout::warning().description(n.clone()).role("status").build(k));
     }

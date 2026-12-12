@@ -3,8 +3,9 @@
 use rune::{Color, Cx, El, ScrollSpec, TextEdit, TextStyle, Tx, col, el, row, text, text_input};
 use rune_kit_core::{Button, ButtonVariant, Callout, ControlSize, Kit, Select, SelectAppearance, SelectOption, Spinner, Switch};
 
-use crate::app::{self, Phase, Screen, State, Tab};
+use crate::app::{self, Onboarding, Phase, Screen, State, Tab};
 use crate::audio::dsp::MAX_MINUTES;
+use crate::permissions::{self, Perm};
 use crate::theme::{Tokens, kit, tokens};
 
 const H1: TextStyle = TextStyle::new(20.0, 650.0);
@@ -183,6 +184,14 @@ fn main_screen(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
         .child(el().grow(1.0))
         .child(text(email).font(SMALL).color(t.muted).shrink().truncate())
         .child(
+            Button::new("Permisos y audio")
+                .variant(ButtonVariant::Ghost)
+                .disabled(s.phase != Phase::Idle || s.onboarding.is_some())
+                .on_press(|s: &mut State| app::open_onboarding(s))
+                .build(k)
+                .key("help"),
+        )
+        .child(
             Button::new("Abrir en la web")
                 .variant(ButtonVariant::Outline)
                 .on_press(move |_: &mut State, tx: &mut Tx| {
@@ -197,6 +206,22 @@ fn main_screen(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
                 .on_press(|s: &mut State| app::sign_out(s))
                 .build(k),
         );
+    if let Some(o) = &s.onboarding {
+        let content = col()
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .padding(20.0)
+            .child(
+                col()
+                    .w_full()
+                    .grow(1.0)
+                    .min_h(0.0)
+                    .child(row().w_full().child(el().grow(1.0)).child(onboarding(o, t, k)).child(el().grow(1.0)))
+                    .scroll(ScrollSpec { stick_bottom: false }),
+            );
+        return col().w_full().h_full().child(top).child(content);
+    }
     let mut main = col().grow(1.0).shrink().min_h(0.0).gap(14.0);
     if let Some(n) = &s.notice {
         main = main.child(Callout::warning().description(n.clone()).build(k));
@@ -211,6 +236,183 @@ fn main_screen(s: &State, t: &Tokens, k: &Kit, layer: &mut Vec<El>) -> El {
         .child(main.scroll(ScrollSpec { stick_bottom: false }))
         .child(side_panel(s, t, k));
     col().w_full().h_full().child(top).child(content)
+}
+
+// --- Permissions ---------------------------------------------------------------------------
+
+fn perm_pill(t: &Tokens, perm: Perm, unknown: &str) -> El {
+    let (label, fg, bg) = match perm {
+        Perm::Granted => ("Concedido", t.accent_text, t.accent_soft),
+        Perm::Denied => ("Falta", t.danger, t.danger_soft),
+        Perm::NotDetermined => ("Sin pedir", t.warn, t.warn_soft),
+        Perm::Unknown => (unknown, t.muted, t.surface_3),
+        Perm::Unsupported => ("No disponible", t.muted, t.surface_3),
+    };
+    capsule(label, TextStyle::new(12.0, 600.0), fg, bg, 24.0)
+}
+
+fn permission_row(t: &Tokens, key: &str, title: &str, description: &str, status: El, actions: Vec<El>) -> El {
+    let has_actions = !actions.is_empty();
+    let r = col()
+        .key(key)
+        .gap(10.0)
+        .padding(12.0)
+        .radius(12.0)
+        .border(1.0, t.border)
+        .child(
+            row()
+                .gap(12.0)
+                .center_y()
+                .child(
+                    col()
+                        .gap(3.0)
+                        .grow(1.0)
+                        .shrink()
+                        .child(text(title.to_string()).font(STRONG).color(t.text))
+                        .child(muted(t, description.to_string())),
+                )
+                .child(status),
+        );
+    if has_actions { r.child(row().gap(8.0).children(actions)) } else { r }
+}
+
+fn settings_button(k: &Kit, url: &'static str) -> El {
+    Button::new("Abrir Configuración")
+        .variant(ButtonVariant::Outline)
+        .on_press(move |_: &mut State| permissions::open_settings(url))
+        .build(k)
+}
+
+fn onboarding(o: &Onboarding, t: &Tokens, k: &Kit) -> El {
+    let mac = cfg!(target_os = "macos");
+    let busy = o.testing || o.test_starting;
+
+    let mut mic_actions = Vec::new();
+    if o.mic == Perm::NotDetermined && mac {
+        mic_actions.push(
+            Button::new("Permitir")
+                .variant(ButtonVariant::Contrast)
+                .on_press(|s: &mut State| app::request_microphone(s))
+                .build(k)
+                .key("allow-mic"),
+        );
+    }
+    if o.mic != Perm::Granted {
+        mic_actions.push(settings_button(k, permissions::MIC_SETTINGS).key("settings-mic"));
+    }
+    let mic_text = if mac {
+        "Para grabar tu voz (Yo)."
+    } else {
+        "Para grabar tu voz (Yo). En Configuración activa también \"Permitir que las aplicaciones de escritorio accedan al micrófono\"."
+    };
+    let mic = permission_row(t, "perm-mic", "Micrófono", mic_text, perm_pill(t, o.mic, "Se confirma con la prueba"), mic_actions);
+
+    let sys = if !o.sys_supported {
+        permission_row(
+            t,
+            "perm-sys",
+            "Audio de los demás",
+            "Tu macOS es anterior a 14.2: solo se grabará tu micrófono. Actualiza macOS para grabar también a los demás.",
+            perm_pill(t, Perm::Unsupported, ""),
+            Vec::new(),
+        )
+    } else if mac {
+        let mut actions = Vec::new();
+        if matches!(o.sys, Perm::NotDetermined | Perm::Unknown) && !busy {
+            actions.push(
+                Button::new("Permitir")
+                    .variant(ButtonVariant::Contrast)
+                    .on_press(|s: &mut State| app::start_test(s))
+                    .build(k)
+                    .key("allow-sys"),
+            );
+        }
+        if o.sys != Perm::Granted {
+            actions.push(settings_button(k, permissions::SYSTEM_AUDIO_SETTINGS).key("settings-sys"));
+        }
+        permission_row(
+            t,
+            "perm-sys",
+            "Grabación de audio del sistema",
+            "Para grabar a los demás (Ellos): lo que suena en tu Mac. macOS lo pide al iniciar la prueba.",
+            perm_pill(t, o.sys, "Se confirma con la prueba"),
+            actions,
+        )
+    } else {
+        permission_row(
+            t,
+            "perm-sys",
+            "Audio de los demás",
+            "Windows no pide permiso para esto. Confírmalo con la prueba: pon un video y mira la barra Ellos.",
+            perm_pill(t, if o.heard_sys { Perm::Granted } else { Perm::Unknown }, "Pendiente de prueba"),
+            Vec::new(),
+        )
+    };
+
+    let silent = o.testing && o.test_seconds >= 4;
+    let mic_note = if o.heard_mic {
+        Some("Te escuchamos")
+    } else if silent {
+        Some("Silencio total: revisa el permiso")
+    } else {
+        None
+    };
+    let sys_note = if o.heard_sys {
+        Some("Escuchamos a los demás")
+    } else if silent {
+        Some("Pon un video o música")
+    } else {
+        None
+    };
+    let test_button = if o.test_starting {
+        Button::new("Preparando…").variant(ButtonVariant::Contrast).disabled(true).build(k)
+    } else if o.testing {
+        Button::new("Detener prueba").variant(ButtonVariant::Outline).on_press(|s: &mut State| app::stop_test(s)).build(k)
+    } else {
+        Button::new("Probar audio").variant(ButtonVariant::Contrast).on_press(|s: &mut State| app::start_test(s)).build(k)
+    };
+    let mut test = col()
+        .key("level-test")
+        .gap(10.0)
+        .padding(12.0)
+        .radius(12.0)
+        .fill(t.surface_2)
+        .child(
+            col()
+                .gap(3.0)
+                .child(text("Prueba de audio").font(STRONG).color(t.text))
+                .child(muted(t, "Habla y pon un video: las dos barras deberían moverse. No se sube nada. Usa audífonos, así tu micrófono no capta a los demás.")),
+        )
+        .child(meter(t, "test-mic", "Yo", o.level_mic, mic_note));
+    if o.sys_supported {
+        test = test.child(meter(t, "test-sys", "Ellos", o.level_sys, sys_note));
+    }
+    test = test.child(row().child(test_button.key("test")));
+    if let Some(e) = &o.test_error {
+        test = test.child(danger(e, k));
+    }
+
+    card(t)
+        .key("onboarding")
+        .gap(12.0)
+        .w(640.0)
+        .child(
+            col()
+                .gap(4.0)
+                .child(text("Antes de grabar").font(H1).color(t.text))
+                .child(muted(t, "Revisa que la app pueda escucharte a ti y a los demás. Vuelve aquí cuando quieras desde \"Permisos y audio\".")),
+        )
+        .child(mic)
+        .child(sys)
+        .child(test)
+        .child(
+            row()
+                .gap(8.0)
+                .center_y()
+                .child(Button::new("Volver a comprobar").variant(ButtonVariant::Ghost).on_press(|s: &mut State| app::recheck_permissions(s)).build(k).key("recheck"))
+                .child(el().grow(1.0))
+                .child(solid_button("onboarding-done", "Listo", t.accent, t.on_accent, true, false, app::close_onboarding).h(42.0)),
+        )
 }
 
 // --- Recorder --------------------------------------------------------------------------------
@@ -352,9 +554,9 @@ fn shown(level: f32) -> f32 {
     (level.sqrt() * 1.15).min(1.0)
 }
 
-fn meter(t: &Tokens, key: &str, name: &str, level: f32) -> El {
+fn meter(t: &Tokens, key: &str, name: &str, level: f32, note: Option<&str>) -> El {
     let width = 260.0;
-    row()
+    let r = row()
         .gap(10.0)
         .center_y()
         .child(text(name.to_string()).font(STRONG).color(t.text).w(48.0))
@@ -367,7 +569,11 @@ fn meter(t: &Tokens, key: &str, name: &str, level: f32) -> El {
                 .radius(4.0)
                 .fill(t.surface_3)
                 .child(el().key(format!("{key}-bar")).w(width * shown(level)).h(8.0).radius(4.0).fill(t.accent)),
-        )
+        );
+    match note {
+        Some(n) => r.child(text(n.to_string()).key(format!("{key}-note")).role("status").font(SMALL).color(t.muted)),
+        None => r,
+    }
 }
 
 fn recording_live(s: &State, t: &Tokens, k: &Kit) -> El {
@@ -403,11 +609,19 @@ fn recording_live(s: &State, t: &Tokens, k: &Kit) -> El {
                 .child(el().h(4.0).grow(progress).radius(2.0).fill(t.rec))
                 .child(el().h(4.0).grow(1.0 - progress)),
         )
-        .child(meter(t, "meter-mic", "Yo", s.level_mic));
+        .child(meter(t, "meter-mic", "Yo", s.level_mic, s.reconnecting_mic.then_some("Reconectando tu micrófono…")));
     if s.recording_sys {
-        c = c.child(meter(t, "meter-sys", "Ellos", s.level_sys));
+        c = c.child(meter(t, "meter-sys", "Ellos", s.level_sys, s.reconnecting_sys.then_some("Reconectando el audio de los demás…")));
     }
-    c = c.child(muted(t, format!("{} tramos con voz subidos · máximo {MAX_MINUTES} minutos", s.uploaded)));
+    let uploaded = match s.uploaded {
+        // Blocks close when the other side speaks or after 30 s of voice, so the first takes a while.
+        0 => "Los tramos con voz se suben cuando cambia quien habla o cada 30 s de voz".to_string(),
+        n => format!("{n} tramos con voz subidos"),
+    };
+    c = c.child(muted(t, format!("{uploaded} · máximo {MAX_MINUTES} minutos")));
+    if s.mic_silent {
+        c = c.child(Callout::warning().description(app::MIC_SILENT).role("status").build(k).key("mic-silent"));
+    }
     if let Some(n) = &s.rec_notice {
         c = c.child(Callout::warning().description(n.clone()).role("status").build(k));
     }

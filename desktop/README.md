@@ -82,6 +82,11 @@ Al grabar:
 - **Yo** es el micrófono predeterminado de Windows; **Ellos** es todo lo que suena por la salida
   de audio predeterminada. Elige en Windows el micrófono y la salida correctos antes de grabar.
 - Usa audífonos: sin ellos el micrófono vuelve a captar a los demás por los parlantes.
+- La primera vez se abre "Antes de grabar": revisa el micrófono y hace una prueba de nivel de ambas
+  pistas sin subir nada. Vuelve a abrirla cuando quieras con **Permisos y audio**.
+- Si cambias de salida o de micrófono a mitad de la reunión (o se desconectan los audífonos), la
+  app reconecta sola ("Reconectando…") y sigue grabando sin perder el orden de los tramos.
+- Los tramos se suben cuando cambia quien habla o cada 30 s de voz: al principio es normal ver 0.
 - Si el micrófono no entrega audio, la app lo avisa a los 5 s: revisa *Configuración › Privacidad y
   seguridad › Micrófono* ("Permitir que las aplicaciones de escritorio accedan al micrófono").
 - Si Windows muestra SmartScreen al abrir el `.exe` descargado de CI, elige "Más información ›
@@ -97,7 +102,19 @@ open "dist/Minuta Facilito.app"
 ```
 
 Ejecuta la app desde el bundle: macOS solo pide permiso de micrófono y de "Grabación de audio del
-sistema" a una app que declara para qué los usa. La primera vez que pulses "Grabar", acepta ambos.
+sistema" a una app que declara para qué los usa. En "Antes de grabar", **Permitir** muestra el
+diálogo del micrófono y **Probar audio** el de grabación de audio del sistema: acepta ambos.
+
+Con audífonos Bluetooth, abrir su micrófono los pasa al perfil manos libres y cambia la frecuencia
+de la salida; la app espera ese cambio antes de grabar a los demás y, si ocurre después, reconecta.
+
+El bundle se firma ad hoc: tras reconstruirlo, macOS puede tratarlo como otra app. Si un permiso
+aparece concedido pero la prueba queda en silencio, reinícialo y vuelve a abrir la app:
+
+```sh
+tccutil reset Microphone app.minutafacilito.desktop
+tccutil reset AudioCapture app.minutafacilito.desktop
+```
 Si copias `minuta-facilito.json` a `desktop/` antes de empaquetar, queda dentro del `.app`.
 
 ## Comandos útiles
@@ -105,6 +122,7 @@ Si copias `minuta-facilito.json` a `desktop/` antes de empaquetar, queda dentro 
 ```sh
 cargo run -- import-config <amplify_outputs.json> [--out RUTA] [--web-url URL]
 cargo run -- record-test 15       # graba 15 s (Yo + Ellos) y muestra niveles y bloques; no sube nada
+cargo run -- permissions          # estado del permiso de micrófono y de audio del sistema
 MINUTA_EMAIL=… MINUTA_PASSWORD=… cargo run -- selftest prueba.wav
                                   # login, sube el WAV como reunión, processMeeting y espera la minuta
 cargo test                        # port del segmentador, SRP y pruebas de la interfaz sin ventana

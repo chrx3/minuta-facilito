@@ -1,6 +1,7 @@
 //! Headless scenes for `--snap` / `--tree`: fixed sample data, no network.
 
-use crate::app::{Phase, Screen, State, Tab};
+use crate::app::{Onboarding, Phase, Screen, State, Tab};
+use crate::permissions::Perm;
 use crate::backend::appsync::{Meeting, Project, Task};
 
 type Scene = (&'static str, fn(&mut State));
@@ -10,10 +11,15 @@ pub const SCENES: &[Scene] = &[
     ("login-error", login_error),
     ("main", main),
     ("recording", recording),
+    ("recording-reconnecting", recording_reconnecting),
     ("processing", processing),
     ("upload-error", upload_error),
     ("tasks", tasks),
     ("no-config", no_config),
+    ("permissions", permissions),
+    ("permissions-test", permissions_test),
+    ("permissions-denied", permissions_denied),
+    ("permissions-old-macos", permissions_old_macos),
 ];
 
 fn login(s: &mut State) {
@@ -82,6 +88,13 @@ fn recording(s: &mut State) {
     s.uploaded = 7;
 }
 
+fn recording_reconnecting(s: &mut State) {
+    recording(s);
+    s.level_sys = 0.0;
+    s.reconnecting_sys = true;
+    s.uploaded = 0;
+}
+
 fn processing(s: &mut State) {
     sample(s);
     s.phase = Phase::Uploading;
@@ -102,4 +115,34 @@ fn tasks(s: &mut State) {
 fn no_config(s: &mut State) {
     s.screen = Screen::NoConfig;
     s.config_error = "No encuentro la configuración del servidor (minuta-facilito.json). Genérala con \"minuta-facilito import-config amplify_outputs.json\" y déjala en:\n• C:\\Program Files\\MinutaFacilito\\minuta-facilito.json\n• C:\\Users\\ana\\AppData\\Roaming\\MinutaFacilito\\minuta-facilito.json".into();
+}
+
+fn permissions(s: &mut State) {
+    sample(s);
+    s.onboarding = Some(Onboarding::new(Perm::NotDetermined, Perm::NotDetermined, true));
+}
+
+fn permissions_test(s: &mut State) {
+    sample(s);
+    let mut o = Onboarding::new(Perm::Granted, Perm::Granted, true);
+    o.testing = true;
+    o.test_seconds = 6;
+    o.level_mic = 0.21;
+    o.level_sys = 0.06;
+    o.heard_mic = true;
+    o.heard_sys = true;
+    s.onboarding = Some(o);
+}
+
+fn permissions_denied(s: &mut State) {
+    sample(s);
+    let mut o = Onboarding::new(Perm::Denied, Perm::Denied, true);
+    o.testing = true;
+    o.test_seconds = 5;
+    s.onboarding = Some(o);
+}
+
+fn permissions_old_macos(s: &mut State) {
+    sample(s);
+    s.onboarding = Some(Onboarding::new(Perm::Granted, Perm::Unsupported, false));
 }

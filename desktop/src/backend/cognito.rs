@@ -9,7 +9,6 @@ use super::srp::{SrpClient, signature, timestamp};
 #[derive(Clone)]
 pub struct Tokens {
     pub id_token: String,
-    pub access_token: String,
     pub refresh_token: String,
     /// Unix seconds when the ID/access tokens expire.
     pub expires_at: i64,
@@ -78,7 +77,6 @@ fn tokens_from(result: &Value, refresh_fallback: Option<&str>) -> Result<Tokens,
     let get = |k: &str| r[k].as_str().map(str::to_string);
     Ok(Tokens {
         id_token: get("IdToken").ok_or("Respuesta sin IdToken")?,
-        access_token: get("AccessToken").ok_or("Respuesta sin AccessToken")?,
         refresh_token: get("RefreshToken").or(refresh_fallback.map(str::to_string)).ok_or("Respuesta sin RefreshToken")?,
         expires_at: chrono::Utc::now().timestamp() + r["ExpiresIn"].as_i64().unwrap_or(3600),
     })

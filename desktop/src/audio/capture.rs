@@ -126,7 +126,7 @@ fn open_streams(capture_sys: bool, tx: &Sender<Msg>, levels: &Arc<Levels>) -> Re
     let mic_config = mic
         .default_input_config()
         .map_err(|e| format!("No pude abrir el micrófono: {e}"))?;
-    let mut streams = vec![build(&mic, mic_config.clone(), Track::Mic, tx, levels)
+    let mut streams = vec![build(&mic, mic_config, Track::Mic, tx, levels)
         .map_err(|e| format!("No pude abrir el micrófono: {e}"))?];
     let mut rates = vec![(Track::Mic, mic_config.sample_rate())];
 
@@ -137,7 +137,7 @@ fn open_streams(capture_sys: bool, tx: &Sender<Msg>, levels: &Arc<Levels>) -> Re
         let config = out
             .default_output_config()
             .map_err(|e| format!("No pude leer la salida de audio: {e}"))?;
-        let stream = build(&out, config.clone(), Track::Sys, tx, levels).map_err(|e| {
+        let stream = build(&out, config, Track::Sys, tx, levels).map_err(|e| {
             if cfg!(target_os = "macos") {
                 format!(
                     "No pude grabar el audio del sistema ({e}). En macOS necesitas la versión 14.2 o superior \

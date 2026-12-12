@@ -1,0 +1,602 @@
+//! App state and the actions the view triggers. Network work runs on a tokio runtime and lands
+//! back in the state through `AppHandle::update`, fenced by a session generation counter so a late
+//! reply from a signed-out session can't touch the next one.
+
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use rune::{AppHandle, TextEdit, Tx};
+
+use crate::audio::capture::{AudioEvent, Recorder};
+use crate::audio::dsp::{Chunk, MAX_MINUTES, Track, chunk_path};
+use crate::backend::appsync::{Meeting, Project, Task};
+use crate::backend::config::BackendConfig;
+use crate::backend::session::Session;
+
+const MIC_SILENT: &str = if cfg!(target_os = "macos") {
+    "Tu micrófono no está entregando audio. Revisa que esta app tenga permiso en Configuración del Sistema › Privacidad y seguridad › Micrófono."
+} else {
+    "Tu micrófono no está entregando audio. Revisa Configuración › Privacidad y seguridad › Micrófono y que no esté silenciado."
+};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Screen {
+    /// No backend configuration was found; the message says where to put it.
+    NoConfig,
+    /// Restoring a saved session.
+    Starting,
+    Login,
+    Main,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Phase {
+    Idle,
+    Starting,
+    Recording,
+    Uploading,
+    Processing,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Tab {
+    Meetings,
+    Tasks,
+}
+
+/// Chunks waiting for the meeting to exist, and uploads in flight or failed.
+#[derive(Default)]
+struct Uploads {
+    target: Option<(String, String)>,
+    queued: Vec<Chunk>,
+    in_flight: Vec<tokio::task::JoinHandle<Result<(), (Chunk, String)>>>,
+}
+
+pub struct Recording {
+    recorder: Option<Recorder>,
+    uploads: Arc<Mutex<Uploads>>,
+    started: Instant,
+    meeting_id: Option<String>,
+    /// Chunks whose upload failed, kept in memory to retry.
+    failed: Vec<Chunk>,
+}
+
+pub struct State {
+    pub screen: Screen,
+    pub cfg: Option<Arc<BackendConfig>>,
+    pub config_error: String,
+    pub session: Option<Session>,
+    generation: u64,
+
+    pub email: TextEdit,
+    pub password: TextEdit,
+    pub login_busy: bool,
+    pub login_error: Option<String>,
+    pub notice: Option<String>,
+
+    pub projects: Vec<Project>,
+    pub project_id: Option<String>,
+    pub project_open: bool,
+    pub title: TextEdit,
+    pub capture_sys: bool,
+
+    pub phase: Phase,
+    pub recording: Option<Recording>,
+    pub elapsed: u64,
+    pub level_mic: f32,
+    pub level_sys: f32,
+    pub recording_sys: bool,
+    /// Whether the microphone has delivered any non-zero sample in this recording.
+    pub mic_heard: bool,
+    pub uploaded: usize,
+    pub rec_error: Option<String>,
+    pub rec_notice: Option<String>,
+    pub can_retry: bool,
+    pub last_created: Option<String>,
+
+    pub tab: Tab,
+    pub meetings: Vec<Meeting>,
+    pub tasks: Vec<Task>,
+    pub data_loaded: bool,
+    pub data_error: Option<String>,
+
+    handle: Option<AppHandle<State>>,
+    rt: Option<tokio::runtime::Handle>,
+}
+
+impl State {
+    pub fn new(cfg: Result<BackendConfig, String>, handle: Option<AppHandle<State>>, rt: Option<tokio::runtime::Handle>) -> Self {
+        let (cfg, config_error) = match cfg {
+            Ok(c) => (Some(Arc::new(c)), String::new()),
+            Err(e) => (None, e),
+        };
+        Self {
+            screen: if cfg.is_some() { Screen::Starting } else { Screen::NoConfig },
+            cfg,
+            config_error,
+            session: None,
+            generation: 0,
+            email: TextEdit::new(""),
+            password: TextEdit::new(""),
+            login_busy: false,
+            login_error: None,
+            notice: None,
+            projects: Vec::new(),
+            project_id: None,
+            project_open: false,
+            title: TextEdit::new(""),
+            capture_sys: cfg!(any(target_os = "windows", target_os = "macos")),
+            phase: Phase::Idle,
+            recording: None,
+            elapsed: 0,
+            level_mic: 0.0,
+            level_sys: 0.0,
+            recording_sys: false,
+            mic_heard: false,
+            uploaded: 0,
+            rec_error: None,
+            rec_notice: None,
+            can_retry: false,
+            last_created: None,
+            tab: Tab::Meetings,
+            meetings: Vec::new(),
+            tasks: Vec::new(),
+            data_loaded: false,
+            data_error: None,
+            handle,
+            rt,
+        }
+    }
+
+    pub fn web_url(&self) -> String {
+        self.cfg.as_ref().map(|c| c.web_url.clone()).unwrap_or_else(|| crate::backend::config::PRODUCTION_WEB_URL.into())
+    }
+
+    pub fn project_name(&self, id: &str) -> &str {
+        self.projects.iter().find(|p| p.id == id).map(|p| p.name.as_str()).unwrap_or("")
+    }
+
+    /// Runs `fut` on the runtime and applies its result to the state if the session is still current.
+    fn run<T: Send + 'static>(
+        &self,
+        fut: impl Future<Output = T> + Send + 'static,
+        apply: impl FnOnce(&mut State, T, &mut Tx) + Send + 'static,
+    ) {
+        let (Some(rt), Some(handle)) = (self.rt.clone(), self.handle.clone()) else { return };
+        let generation = self.generation;
+        rt.spawn(async move {
+            let out = fut.await;
+            handle.update_if(move |s, tx| {
+                if s.generation != generation {
+                    return false;
+                }
+                apply(s, out, tx);
+                true
+            });
+        });
+    }
+}
+
+// --- Session -------------------------------------------------------------------------------
+
+pub fn restore(s: &mut State) {
+    let Some(cfg) = s.cfg.clone() else { return };
+    s.run(Session::restore(cfg), |s, result, tx| {
+        tx.instant();
+        match result {
+            Ok(Some(session)) => signed_in(s, session),
+            Ok(None) => s.screen = Screen::Login,
+            Err(e) => {
+                s.screen = Screen::Login;
+                s.login_error = Some(e);
+            }
+        }
+    });
+}
+
+pub fn sign_in(s: &mut State) {
+    let Some(cfg) = s.cfg.clone() else { return };
+    let email = s.email.text.trim().to_string();
+    let password = s.password.text.to_string();
+    if email.is_empty() || password.is_empty() {
+        s.login_error = Some("Escribe tu correo y tu contraseña.".into());
+        return;
+    }
+    s.login_busy = true;
+    s.login_error = None;
+    // Zeroized when the login future is dropped.
+    let password = zeroize::Zeroizing::new(password);
+    let login = async move { Session::sign_in(cfg, &email, &password).await };
+    s.run(login, |s, result, _| {
+        s.login_busy = false;
+        match result {
+            Ok((session, warning)) => {
+                s.password = TextEdit::new("");
+                s.notice = warning;
+                signed_in(s, session);
+            }
+            Err(e) => s.login_error = Some(e),
+        }
+    });
+}
+
+fn signed_in(s: &mut State, session: Session) {
+    s.session = Some(session);
+    s.screen = Screen::Main;
+    refresh(s);
+    start_polling(s);
+}
+
+pub fn sign_out(s: &mut State) {
+    if s.phase != Phase::Idle {
+        return;
+    }
+    if let (Some(session), Some(rt)) = (s.session.take(), s.rt.clone()) {
+        rt.spawn(async move { session.sign_out().await });
+    }
+    s.generation += 1;
+    s.screen = Screen::Login;
+    s.projects.clear();
+    s.meetings.clear();
+    s.tasks.clear();
+    s.project_id = None;
+    s.data_loaded = false;
+    s.notice = None;
+    s.last_created = None;
+}
+
+// --- Data ------------------------------------------------------------------------------------
+
+type Data = (Result<Vec<Project>, String>, Result<Vec<Meeting>, String>, Result<Vec<Task>, String>);
+
+pub fn refresh(s: &mut State) {
+    let Some(session) = s.session.clone() else { return };
+    s.run(
+        async move { tokio::join!(session.projects(), session.meetings(), session.tasks()) },
+        |s, data: Data, _| apply_data(s, data),
+    );
+}
+
+fn apply_data(s: &mut State, (projects, meetings, tasks): Data) {
+    let mut errors = Vec::new();
+    match projects {
+        Ok(p) => {
+            if s.project_id.as_ref().is_none_or(|id| !p.iter().any(|x| &x.id == id)) {
+                s.project_id = p.first().map(|x| x.id.clone());
+            }
+            s.projects = p;
+        }
+        Err(e) => errors.push(e),
+    }
+    match meetings {
+        Ok(m) => s.meetings = m,
+        Err(e) => errors.push(e),
+    }
+    match tasks {
+        Ok(t) => s.tasks = t,
+        Err(e) => errors.push(e),
+    }
+    s.data_loaded = true;
+    s.data_error = errors.into_iter().next();
+}
+
+/// Refreshes every 5 s while a minuta is being generated, otherwise every 30 s.
+fn start_polling(s: &mut State) {
+    let (Some(rt), Some(handle)) = (s.rt.clone(), s.handle.clone()) else { return };
+    let generation = s.generation;
+    rt.spawn(async move {
+        let mut since = 0u32;
+        loop {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            since += 5;
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            handle.update_if(move |s, _| {
+                let alive = s.generation == generation;
+                let busy = s.meetings.iter().any(|m| m.status.as_deref() == Some("PROCESSING"));
+                let _ = tx.send((alive, busy));
+                false
+            });
+            let Ok((alive, busy)) = rx.await else { return };
+            if !alive {
+                return;
+            }
+            if busy || since >= 30 {
+                since = 0;
+                handle.update_if(move |s, _| {
+                    if s.generation == generation {
+                        refresh(s);
+                    }
+                    false
+                });
+            }
+        }
+    });
+}
+
+// --- Recording -------------------------------------------------------------------------------
+
+pub fn start_recording(s: &mut State) {
+    if s.phase != Phase::Idle {
+        return;
+    }
+    let (Some(session), Some(project_id)) = (s.session.clone(), s.project_id.clone()) else {
+        s.rec_error = Some("Elige un proyecto antes de grabar.".into());
+        return;
+    };
+    let (Some(rt), Some(handle)) = (s.rt.clone(), s.handle.clone()) else { return };
+    s.rec_error = None;
+    s.rec_notice = None;
+    s.last_created = None;
+    s.phase = Phase::Starting;
+    let capture_sys = s.capture_sys;
+    let title = match s.title.text.trim() {
+        "" => format!("Reunión {}", chrono::Local::now().format("%d-%m-%Y %H:%M")),
+        t => t.to_string(),
+    };
+    let uploads = Arc::new(Mutex::new(Uploads::default()));
+    let events = event_sink(uploads.clone(), session.clone(), rt.clone(), handle.clone(), s.generation);
+    let task_session = session.clone();
+
+    s.run(
+        async move {
+            let recorder = tokio::task::spawn_blocking(move || Recorder::start(capture_sys, events))
+                .await
+                .map_err(|e| e.to_string())??;
+            let created = async {
+                let identity_id = task_session.identity_id().await?;
+                let meeting_id = task_session.create_meeting(&project_id, &title).await?;
+                Ok::<_, String>((meeting_id, identity_id))
+            }
+            .await;
+            match created {
+                Ok(ids) => Ok((recorder, ids)),
+                Err(e) => {
+                    tokio::task::spawn_blocking(move || recorder.stop()).await.ok();
+                    Err(e)
+                }
+            }
+        },
+        move |s, result, _| match result {
+            Ok((recorder, (meeting_id, identity_id))) => {
+                s.recording_sys = recorder.capturing_sys;
+                let levels = recorder.levels.clone();
+                s.recording = Some(Recording {
+                    recorder: Some(recorder),
+                    uploads: uploads.clone(),
+                    started: Instant::now(),
+                    meeting_id: Some(meeting_id.clone()),
+                    failed: Vec::new(),
+                });
+                s.phase = Phase::Recording;
+                s.elapsed = 0;
+                s.uploaded = 0;
+                s.mic_heard = false;
+                set_target(&uploads, &session, &rt, &handle, s.generation, meeting_id, identity_id);
+                start_ticker(s, levels);
+            }
+            Err(e) => {
+                s.phase = Phase::Idle;
+                s.rec_error = Some(e);
+            }
+        },
+    );
+}
+
+/// The recorder's callback: queues chunks until the meeting exists, then uploads them.
+fn event_sink(
+    uploads: Arc<Mutex<Uploads>>,
+    session: Session,
+    rt: tokio::runtime::Handle,
+    handle: AppHandle<State>,
+    generation: u64,
+) -> impl Fn(AudioEvent) + Send + 'static {
+    move |event| match event {
+        AudioEvent::Chunk(chunk) => {
+            let mut u = uploads.lock().expect("uploads");
+            match u.target.clone() {
+                Some((meeting_id, identity_id)) => {
+                    let task = spawn_upload(&session, &rt, &handle, generation, &meeting_id, &identity_id, chunk);
+                    u.in_flight.push(task);
+                }
+                None => u.queued.push(chunk),
+            }
+        }
+        AudioEvent::SysLost(e) => {
+            handle.update_if(move |s, _| {
+                if s.generation != generation {
+                    return false;
+                }
+                s.recording_sys = false;
+                s.rec_notice = Some(format!("Se perdió el audio de los demás ({e}). Sigo grabando solo tu micrófono."));
+                true
+            });
+        }
+        AudioEvent::MicError(e) => {
+            handle.update_if(move |s, _| {
+                if s.generation != generation {
+                    return false;
+                }
+                s.rec_notice = Some(format!("Problema con el micrófono: {e}"));
+                true
+            });
+        }
+    }
+}
+
+fn set_target(
+    uploads: &Arc<Mutex<Uploads>>,
+    session: &Session,
+    rt: &tokio::runtime::Handle,
+    handle: &AppHandle<State>,
+    generation: u64,
+    meeting_id: String,
+    identity_id: String,
+) {
+    let mut u = uploads.lock().expect("uploads");
+    let queued = std::mem::take(&mut u.queued);
+    for chunk in queued {
+        let task = spawn_upload(session, rt, handle, generation, &meeting_id, &identity_id, chunk);
+        u.in_flight.push(task);
+    }
+    u.target = Some((meeting_id, identity_id));
+}
+
+fn spawn_upload(
+    session: &Session,
+    rt: &tokio::runtime::Handle,
+    handle: &AppHandle<State>,
+    generation: u64,
+    meeting_id: &str,
+    identity_id: &str,
+    chunk: Chunk,
+) -> tokio::task::JoinHandle<Result<(), (Chunk, String)>> {
+    let key = chunk_path(identity_id, meeting_id, chunk.start_ms, chunk.track);
+    let (session, handle) = (session.clone(), handle.clone());
+    rt.spawn(async move {
+        match session.upload(&key, chunk.wav.clone()).await {
+            Ok(()) => {
+                handle.update_if(move |s, _| {
+                    if s.generation != generation {
+                        return false;
+                    }
+                    s.uploaded += 1;
+                    true
+                });
+                Ok(())
+            }
+            Err(e) => Err((chunk, e)),
+        }
+    })
+}
+
+/// Updates the clock and meters five times a second, and stops at the time limit.
+fn start_ticker(s: &State, levels: Arc<crate::audio::capture::Levels>) {
+    let (Some(rt), Some(handle)) = (s.rt.clone(), s.handle.clone()) else { return };
+    rt.spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            let levels = levels.clone();
+            handle.update_if(move |s, _| {
+                let Some(rec) = s.recording.as_ref().filter(|_| s.phase == Phase::Recording) else {
+                    let _ = tx.send(false);
+                    return false;
+                };
+                s.elapsed = rec.started.elapsed().as_secs();
+                s.level_mic = levels.get(Track::Mic);
+                s.level_sys = levels.get(Track::Sys);
+                s.mic_heard |= s.level_mic > 0.0;
+                // Exact digital silence is what a denied or muted microphone delivers.
+                if s.elapsed >= 5 && !s.mic_heard && s.rec_notice.is_none() {
+                    s.rec_notice = Some(MIC_SILENT.into());
+                }
+                let _ = tx.send(true);
+                if s.elapsed >= MAX_MINUTES * 60 {
+                    stop_recording(s);
+                }
+                true
+            });
+            if rx.await != Ok(true) {
+                return;
+            }
+        }
+    });
+}
+
+pub fn stop_recording(s: &mut State) {
+    if s.phase != Phase::Recording {
+        return;
+    }
+    let Some(rec) = s.recording.as_mut() else { return };
+    let recorder = rec.recorder.take();
+    let duration = rec.started.elapsed().as_secs();
+    s.elapsed = duration;
+    s.phase = Phase::Uploading;
+    s.level_mic = 0.0;
+    s.level_sys = 0.0;
+    let uploads = rec.uploads.clone();
+    s.run(
+        async move {
+            if let Some(r) = recorder {
+                // Flushes the last blocks through the event sink before returning.
+                tokio::task::spawn_blocking(move || r.stop()).await.ok();
+            }
+            wait_uploads(&uploads).await
+        },
+        move |s, failed, _| after_uploads(s, failed, duration),
+    );
+}
+
+async fn wait_uploads(uploads: &Arc<Mutex<Uploads>>) -> Vec<(Chunk, String)> {
+    let tasks = std::mem::take(&mut uploads.lock().expect("uploads").in_flight);
+    let mut failed = Vec::new();
+    for t in tasks {
+        if let Ok(Err(f)) = t.await {
+            failed.push(f);
+        }
+    }
+    failed
+}
+
+fn after_uploads(s: &mut State, failed: Vec<(Chunk, String)>, duration: u64) {
+    if let Some((_, e)) = failed.first() {
+        let e = e.clone();
+        if let Some(rec) = s.recording.as_mut() {
+            rec.failed = failed.into_iter().map(|(c, _)| c).collect();
+        }
+        s.phase = Phase::Idle;
+        s.can_retry = true;
+        s.rec_error = Some(format!("{e} El audio sigue en memoria: puedes reintentar."));
+        return;
+    }
+    let Some(session) = s.session.clone() else { return };
+    let Some(meeting_id) = s.recording.as_ref().and_then(|r| r.meeting_id.clone()) else { return };
+    s.phase = Phase::Processing;
+    let id = meeting_id.clone();
+    s.run(async move { session.finish_meeting(&id, duration).await }, move |s, result, _| match result {
+        Ok(()) => {
+            s.recording = None;
+            s.phase = Phase::Idle;
+            s.can_retry = false;
+            s.title = TextEdit::new("");
+            s.last_created = Some(meeting_id);
+            s.tab = Tab::Meetings;
+            refresh(s);
+        }
+        Err(e) => {
+            s.phase = Phase::Idle;
+            s.can_retry = true;
+            s.rec_error = Some(e);
+        }
+    });
+}
+
+/// Retries failed uploads (still in memory) and then the processing call.
+pub fn retry(s: &mut State) {
+    let Some(rec) = s.recording.as_mut() else { return };
+    let failed = std::mem::take(&mut rec.failed);
+    let uploads = rec.uploads.clone();
+    let duration = s.elapsed;
+    let (Some(session), Some(rt), Some(handle)) = (s.session.clone(), s.rt.clone(), s.handle.clone()) else { return };
+    {
+        let mut u = uploads.lock().expect("uploads");
+        if let Some((meeting_id, identity_id)) = u.target.clone() {
+            for chunk in failed {
+                let task = spawn_upload(&session, &rt, &handle, s.generation, &meeting_id, &identity_id, chunk);
+                u.in_flight.push(task);
+            }
+        }
+    }
+    s.rec_error = None;
+    s.can_retry = false;
+    s.phase = Phase::Uploading;
+    s.run(async move { wait_uploads(&uploads).await }, move |s, failed, _| after_uploads(s, failed, duration));
+}
+
+/// Abandons a failed recording (its audio is dropped from memory).
+pub fn discard(s: &mut State) {
+    s.recording = None;
+    s.can_retry = false;
+    s.rec_error = None;
+    s.phase = Phase::Idle;
+}

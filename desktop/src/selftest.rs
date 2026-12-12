@@ -24,8 +24,8 @@ pub fn read_wav(bytes: &[u8]) -> Result<(Vec<f32>, u32), String> {
             let (format, channels, rate, bits) = fmt.ok_or("WAV sin fmt")?;
             let ch = usize::from(channels.max(1));
             let samples: Vec<f32> = match (format, bits) {
-                (1, 16) => body.chunks_exact(2).map(|b| f32::from(i16::from_le_bytes([b[0], b[1]])) / 32768.0).collect(),
-                (3, 32) => body.chunks_exact(4).map(|b| f32::from_le_bytes(b.try_into().unwrap())).collect(),
+                (1, 16) => body.as_chunks::<2>().0.iter().map(|b| f32::from(i16::from_le_bytes(*b)) / 32768.0).collect(),
+                (3, 32) => body.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect(),
                 _ => return Err(format!("Formato WAV no soportado ({format}, {bits} bits)")),
             };
             let mono = samples.chunks(ch).map(|f| f.iter().sum::<f32>() / ch as f32).collect();
@@ -82,4 +82,25 @@ pub fn run(args: &[String]) -> Result<(), String> {
         }
         Err("La minuta no terminó en 5 minutos".into())
     })
+}
+
+/// `minuta-facilito record-test [segundos]`: records the microphone and the system output with the
+/// app's recorder and prints each block and the peak levels, without uploading anything.
+pub fn record(args: &[String]) -> Result<(), String> {
+    use crate::audio::capture::{AudioEvent, Recorder};
+    use crate::audio::dsp::Track;
+    let seconds: u64 = args.first().and_then(|s| s.parse().ok()).unwrap_or(10);
+    let recorder = Recorder::start(true, |event| match event {
+        AudioEvent::Chunk(c) => println!("bloque {:?} desde {} ms, {} bytes", c.track, c.start_ms, c.wav.len()),
+        AudioEvent::SysLost(e) => println!("se perdió el audio del sistema: {e}"),
+        AudioEvent::MicError(e) => println!("error de micrófono: {e}"),
+    })?;
+    println!("grabando {seconds} s (audio del sistema: {})", recorder.capturing_sys);
+    for i in 0..seconds {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        println!("{:>3}s  Yo {:.3}  Ellos {:.3}", i + 1, recorder.levels.get(Track::Mic), recorder.levels.get(Track::Sys));
+    }
+    recorder.stop();
+    println!("listo");
+    Ok(())
 }

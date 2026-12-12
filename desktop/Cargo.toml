@@ -19,10 +19,10 @@ hkdf = "0.13.0"
 hmac = "0.13.0"
 keyring = "4"
 num-bigint = "0.5.1"
-open = "5.4.5"
 rand = "0.10.5"
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
 rune = { git = "https://github.com/anomalyco/rune", rev = "3b47d2867ec7d1c4d8f314da56cf63fac4e37896" }
+rune-kit-core = { git = "https://github.com/anomalyco/rune", rev = "3b47d2867ec7d1c4d8f314da56cf63fac4e37896", version = "0.0.1", default-features = false }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sha2 = "0.11.3"

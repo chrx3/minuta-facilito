@@ -10,9 +10,14 @@ export const SUMMARY_MODEL_ID = 'openai.gpt-oss-120b-1:0';
 // in the recording, so sorting by startMs restores the order of "Yo" and "Ellos".
 // Kept low enough for the chunk list and transcripts to fit Step Functions' 256 KB state payload.
 export const MAX_CHUNKS_PER_MEETING = 800;
-export const MAX_MEETINGS_PER_DAY = 10;
+// TEMPORARY: raised from 10 while we test before the hackathon delivery; restore to 10 afterwards.
+export const MAX_MEETINGS_PER_DAY = 1000;
 
 export type Track = 'mic' | 'sys';
 
 export type Segment = { startMs: number; track: Track; text: string };
 export const MAX_CHAT_MESSAGES_PER_DAY = 60;
+
+// Voice dictation to the assistant: one clip per question, transcribed with TRANSCRIBE_MODEL_ID.
+export const MAX_VOICE_NOTES_PER_DAY = 40;
+export const MAX_VOICE_NOTE_SECONDS = 60;

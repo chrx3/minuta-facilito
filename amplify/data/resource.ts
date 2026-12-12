@@ -5,6 +5,7 @@ import { issueApiToken } from '../functions/issue-api-token/resource';
 import { mcpServer } from '../functions/mcp-server/resource';
 import { chatSend } from '../functions/chat-send/resource';
 import { chatAgent } from '../functions/chat-agent/resource';
+import { transcribeVoice } from '../functions/transcribe-voice/resource';
 
 const schema = a.schema({
   Project: a
@@ -112,6 +113,22 @@ const schema = a.schema({
     .handler(a.handler.function(chatSend))
     .authorization((allow) => [allow.authenticated()]),
 
+  // One record per dictated voice note, written by transcribeVoice to enforce the daily limit.
+  VoiceNote: a
+    .model({
+      seconds: a.integer(),
+      owner: a.string(),
+    })
+    .authorization((allow) => [allow.owner().to(['read'])]),
+
+  // Transcribes a voice note the browser uploaded to meetings/{identityId}/voice/{uuid}.wav, then deletes it.
+  transcribeVoice: a
+    .mutation()
+    .arguments({ path: a.string().required() })
+    .returns(a.customType({ ok: a.boolean().required(), text: a.string(), error: a.string() }))
+    .handler(a.handler.function(transcribeVoice))
+    .authorization((allow) => [allow.authenticated()]),
+
   processMeeting: a
     .mutation()
     .arguments({ meetingId: a.id().required(), identityId: a.string().required() })
@@ -125,6 +142,7 @@ const schema = a.schema({
   allow.resource(mcpServer),
   allow.resource(chatSend),
   allow.resource(chatAgent),
+  allow.resource(transcribeVoice),
 ]);
 
 export type Schema = ClientSchema<typeof schema>;

@@ -1,14 +1,28 @@
 export const TARGET_RATE = 16000
-// Must match CHUNK_SECONDS in amplify/functions/shared/models.ts
-export const CHUNK_SECONDS = 30
 export const MAX_MINUTES = 60
 const SILENCE_RMS = 0.004
 
-export type Track = 'mic' | 'sys'
-export type Chunk = { index: number; track: Track; wav: Blob }
+// Each track is cut at pauses in speech, and consecutive utterances of the same track are joined
+// into blocks of up to MAX_BLOCK_SECONDS. A block closes as soon as the other track speaks, so the
+// backend can order "Yo" and "Ellos" by start time, while Voxtral still gets enough context:
+// it transcribes clips of a few seconds much worse than longer ones.
+const FRAME_SECONDS = 0.03
+const SPEECH_RMS = 0.01
+const PREROLL_SECONDS = 0.25
+const END_SILENCE_SECONDS = 0.4
+const KEEP_SILENCE_SECONDS = 0.25
+const MIN_SEGMENT_SECONDS = 2
+const MIN_SPEECH_SECONDS = 0.4
+const MAX_SEGMENT_SECONDS = 30
+const MAX_BLOCK_SECONDS = 30
+const BLOCK_GAP_SECONDS = 0.3
 
-export function chunkPath(identityId: string, meetingId: string, chunk: Pick<Chunk, 'index' | 'track'>) {
-  return `meetings/${identityId}/${meetingId}/${String(chunk.index).padStart(4, '0')}-${chunk.track}.wav`
+export type Track = 'mic' | 'sys'
+// startMs: offset from the start of the recording.
+export type Chunk = { startMs: number; track: Track; wav: Blob }
+
+export function chunkPath(identityId: string, meetingId: string, chunk: Pick<Chunk, 'startMs' | 'track'>) {
+  return `meetings/${identityId}/${meetingId}/${String(chunk.startMs).padStart(9, '0')}-${chunk.track}.wav`
 }
 
 function rms(samples: Float32Array) {
@@ -61,6 +75,134 @@ export function encodeWav(samples: Float32Array) {
   return new Blob([buffer], { type: 'audio/wav' })
 }
 
+/** Splits a stream of samples into speech segments, emitting each with its start offset. */
+export class SpeechSegmenter {
+  private rate: number
+  private emit: (startMs: number, samples: Float32Array) => void
+  private frameSize: number
+  private pending: Float32Array[] = []
+  private pendingLength = 0
+  private consumed = 0
+  private preroll: Float32Array[] = []
+  private parts: Float32Array[] = []
+  private segmentStart = 0
+  private segmentLength = 0
+  private speech = 0
+  private silenceRun = 0
+
+  constructor(rate: number, emit: (startMs: number, samples: Float32Array) => void) {
+    this.rate = rate
+    this.emit = emit
+    this.frameSize = Math.round(FRAME_SECONDS * rate)
+  }
+
+  push(samples: Float32Array) {
+    this.pending.push(samples)
+    this.pendingLength += samples.length
+    if (this.pendingLength < this.frameSize) return
+    const all = concat(this.pending, this.pendingLength)
+    let offset = 0
+    for (; offset + this.frameSize <= all.length; offset += this.frameSize) this.frame(all.subarray(offset, offset + this.frameSize))
+    const rest = all.slice(offset)
+    this.pending = rest.length ? [rest] : []
+    this.pendingLength = rest.length
+  }
+
+  flush() {
+    if (this.pendingLength) this.frame(concat(this.pending, this.pendingLength))
+    this.pending = []
+    this.pendingLength = 0
+    this.close()
+  }
+
+  private frame(frame: Float32Array) {
+    const frameStart = this.consumed
+    this.consumed += frame.length
+    const loud = rms(frame) > SPEECH_RMS
+    if (this.parts.length === 0) {
+      if (!loud) {
+        this.preroll.push(frame.slice())
+        const maxPreroll = Math.ceil(PREROLL_SECONDS / FRAME_SECONDS)
+        if (this.preroll.length > maxPreroll) this.preroll.shift()
+        return
+      }
+      const prerollLength = this.preroll.reduce((n, p) => n + p.length, 0)
+      this.parts = [...this.preroll]
+      this.preroll = []
+      this.segmentStart = frameStart - prerollLength
+      this.segmentLength = prerollLength
+      this.speech = 0
+      this.silenceRun = 0
+    }
+    this.parts.push(frame.slice())
+    this.segmentLength += frame.length
+    if (loud) {
+      this.speech += frame.length
+      this.silenceRun = 0
+    } else {
+      this.silenceRun += frame.length
+    }
+    const endedBySilence = this.silenceRun >= END_SILENCE_SECONDS * this.rate && this.segmentLength >= MIN_SEGMENT_SECONDS * this.rate
+    if (endedBySilence || this.segmentLength >= MAX_SEGMENT_SECONDS * this.rate) this.close()
+  }
+
+  private close() {
+    if (this.parts.length && this.speech >= MIN_SPEECH_SECONDS * this.rate) {
+      const trailing = Math.max(0, this.silenceRun - KEEP_SILENCE_SECONDS * this.rate)
+      const samples = concat(this.parts, this.segmentLength).subarray(0, this.segmentLength - trailing)
+      this.emit(Math.round((this.segmentStart / this.rate) * 1000), samples)
+    }
+    this.parts = []
+    this.segmentLength = 0
+    this.speech = 0
+    this.silenceRun = 0
+  }
+}
+
+/** Joins consecutive 16 kHz utterances of a track into blocks that close when the other track speaks. */
+export class TurnMerger {
+  private emit: (chunk: Chunk) => void
+  private blocks = new Map<Track, { startMs: number; parts: Float32Array[]; length: number }>()
+
+  constructor(emit: (chunk: Chunk) => void) {
+    this.emit = emit
+  }
+
+  add(track: Track, startMs: number, samples: Float32Array) {
+    for (const other of this.blocks.keys()) if (other !== track) this.close(other)
+    const block = this.blocks.get(track)
+    const gap = new Float32Array(Math.round(BLOCK_GAP_SECONDS * TARGET_RATE))
+    if (block && block.length + gap.length + samples.length <= MAX_BLOCK_SECONDS * TARGET_RATE) {
+      block.parts.push(gap, samples)
+      block.length += gap.length + samples.length
+      return
+    }
+    this.close(track)
+    this.blocks.set(track, { startMs, parts: [samples], length: samples.length })
+  }
+
+  flush() {
+    for (const track of [...this.blocks.keys()]) this.close(track)
+  }
+
+  private close(track: Track) {
+    const block = this.blocks.get(track)
+    if (!block) return
+    this.blocks.delete(track)
+    this.emit({ startMs: block.startMs, track, wav: encodeWav(concat(block.parts, block.length)) })
+  }
+}
+
+function concat(parts: Float32Array[], length: number) {
+  const out = new Float32Array(length)
+  let offset = 0
+  for (const part of parts) {
+    out.set(part, offset)
+    offset += part.length
+  }
+  return out
+}
+
 const TAP_WORKLET = `
 class Tap extends AudioWorkletProcessor {
   process(inputs) {
@@ -83,16 +225,18 @@ type RecorderEvents = {
   onSystemAudioLost: () => void
 }
 
-/** Records the microphone ("Yo") and, optionally, system audio ("Ellos") as separate 16 kHz mono WAV chunks. */
+/** Records the microphone ("Yo") and, optionally, system audio ("Ellos") as separate 16 kHz mono speech segments. */
 export class MeetingRecorder {
   private ctx?: AudioContext
   private streams: MediaStream[] = []
   private cleanups: (() => void)[] = []
-  private buffers = new Map<Track, { parts: Float32Array[]; length: number; index: number }>()
+  private segmenters = new Map<Track, SpeechSegmenter>()
+  private merger: TurnMerger
   private events: RecorderEvents
 
   constructor(events: RecorderEvents) {
     this.events = events
+    this.merger = new TurnMerger(events.onChunk)
   }
 
   async start(captureSystem: boolean) {
@@ -137,17 +281,17 @@ export class MeetingRecorder {
     const ctx = this.ctx!
     const source = ctx.createMediaStreamSource(stream)
     const node = new AudioWorkletNode(ctx, 'tap')
-    const state = { parts: [] as Float32Array[], length: 0, index: 0 }
-    const samplesPerChunk = CHUNK_SECONDS * ctx.sampleRate
-    this.buffers.set(track, state)
+    const segmenter = new SpeechSegmenter(ctx.sampleRate, (startMs, samples) => {
+      const resampled = resample(samples, ctx.sampleRate)
+      if (!isSilent(resampled)) this.merger.add(track, startMs, resampled)
+    })
+    this.segmenters.set(track, segmenter)
 
     node.port.onmessage = (e: MessageEvent<Float32Array>) => {
-      state.parts.push(e.data)
-      state.length += e.data.length
+      segmenter.push(e.data)
       let peak = 0
       for (const v of e.data) peak = Math.max(peak, Math.abs(v))
       this.events.onLevel(track, peak)
-      if (state.length >= samplesPerChunk) this.flush(track)
     }
     source.connect(node)
     this.cleanups.push(() => {
@@ -156,25 +300,10 @@ export class MeetingRecorder {
     })
   }
 
-  private flush(track: Track) {
-    const state = this.buffers.get(track)
-    if (!state || state.length === 0) return
-    const merged = new Float32Array(state.length)
-    let offset = 0
-    for (const part of state.parts) {
-      merged.set(part, offset)
-      offset += part.length
-    }
-    const index = state.index++
-    state.parts = []
-    state.length = 0
-    const samples = resample(merged, this.ctx!.sampleRate)
-    if (samples.length < TARGET_RATE || isSilent(samples)) return
-    this.events.onChunk({ index, track, wav: encodeWav(samples) })
-  }
-
   async stop() {
-    for (const track of this.buffers.keys()) this.flush(track)
+    for (const segmenter of this.segmenters.values()) segmenter.flush()
+    this.segmenters.clear()
+    this.merger.flush()
     this.cleanups.forEach((fn) => fn())
     this.cleanups = []
     this.streams.forEach((s) => s.getTracks().forEach((t) => t.stop()))
@@ -183,8 +312,8 @@ export class MeetingRecorder {
   }
 }
 
-/** Decodes an uploaded audio/video file into 16 kHz mono chunks (treated as the "Ellos" track). */
-export async function fileToChunks(file: File): Promise<Chunk[]> {
+/** Decodes an uploaded audio/video file into 16 kHz mono speech segments (treated as the "Ellos" track). */
+export async function fileToChunks(file: File): Promise<{ chunks: Chunk[]; durationSec: number }> {
   const decoder = new AudioContext()
   const decoded = await decoder.decodeAudioData(await file.arrayBuffer())
   await decoder.close()
@@ -197,12 +326,13 @@ export async function fileToChunks(file: File): Promise<Chunk[]> {
   source.start()
   const rendered = (await offline.startRendering()).getChannelData(0)
 
-  const perChunk = CHUNK_SECONDS * TARGET_RATE
   const chunks: Chunk[] = []
-  for (let index = 0; index * perChunk < rendered.length; index++) {
-    const samples = rendered.slice(index * perChunk, (index + 1) * perChunk)
-    if (samples.length < TARGET_RATE || isSilent(samples)) continue
-    chunks.push({ index, track: 'sys', wav: encodeWav(samples) })
-  }
-  return chunks
+  const merger = new TurnMerger((chunk) => chunks.push(chunk))
+  const segmenter = new SpeechSegmenter(TARGET_RATE, (startMs, samples) => {
+    if (!isSilent(samples)) merger.add('sys', startMs, samples)
+  })
+  segmenter.push(rendered)
+  segmenter.flush()
+  merger.flush()
+  return { chunks, durationSec: Math.round(decoded.duration) }
 }

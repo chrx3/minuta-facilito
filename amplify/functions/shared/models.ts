@@ -5,12 +5,14 @@ export const TRANSCRIBE_MODEL_ID = 'mistral.voxtral-small-24b-2507';
 // (Anthropic models on this account need the Bedrock use case form first.)
 export const SUMMARY_MODEL_ID = 'openai.gpt-oss-120b-1:0';
 
-// Recorder contract: the browser uploads 30-second WAV chunks named `{index}-{track}.wav`.
-export const CHUNK_SECONDS = 30;
-export const MAX_CHUNKS_PER_MEETING = 240; // 60 minutes x 2 tracks
+// Recorder contract: the browser uploads each track as blocks of speech (cut at pauses, at most 30 s,
+// closed when the other track speaks) named `{startMs}-{track}.wav`, startMs being the block's offset
+// in the recording, so sorting by startMs restores the order of "Yo" and "Ellos".
+// Kept low enough for the chunk list and transcripts to fit Step Functions' 256 KB state payload.
+export const MAX_CHUNKS_PER_MEETING = 800;
 export const MAX_MEETINGS_PER_DAY = 10;
 
 export type Track = 'mic' | 'sys';
 
-export type Segment = { index: number; track: Track; text: string };
+export type Segment = { startMs: number; track: Track; text: string };
 export const MAX_CHAT_MESSAGES_PER_DAY = 60;

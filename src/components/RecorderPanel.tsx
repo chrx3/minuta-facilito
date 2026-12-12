@@ -3,7 +3,6 @@ import { fetchAuthSession } from 'aws-amplify/auth'
 import { uploadData } from 'aws-amplify/storage'
 import { client } from '../lib/client'
 import {
-  CHUNK_SECONDS,
   MAX_MINUTES,
   MeetingRecorder,
   chunkPath,
@@ -132,11 +131,11 @@ export function RecorderPanel({ projectId, onCreated }: { projectId: string; onC
     setError('')
     try {
       setPhase('uploading')
-      const chunks = await fileToChunks(file)
+      const { chunks, durationSec } = await fileToChunks(file)
       if (chunks.length === 0) throw new Error('No se detectó voz en el archivo.')
       await createMeeting(title.trim() || file.name.replace(/\.[^.]+$/, ''))
       chunks.forEach(upload)
-      await finish(Math.round((chunks[chunks.length - 1].index + 1) * CHUNK_SECONDS))
+      await finish(durationSec)
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
       setPhase('idle')

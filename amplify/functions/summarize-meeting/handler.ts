@@ -4,7 +4,7 @@ import { generateClient } from 'aws-amplify/data';
 import { getAmplifyDataClientConfig } from '@aws-amplify/backend/function/runtime';
 import { env } from '$amplify/env/summarize-meeting';
 import type { Schema } from '../../data/resource';
-import { CHUNK_SECONDS, SUMMARY_MODEL_ID, type Segment } from '../shared/models';
+import { SUMMARY_MODEL_ID, type Segment } from '../shared/models';
 
 const { resourceConfig, libraryOptions } = await getAmplifyDataClientConfig(env);
 Amplify.configure(resourceConfig, libraryOptions);
@@ -73,15 +73,16 @@ function formatTime(seconds: number) {
 function buildRawTranscript(segments: Segment[]) {
   return [...segments]
     .filter((s) => s.text)
-    .sort((a, b) => a.index - b.index || a.track.localeCompare(b.track))
-    .map((s) => `[${formatTime(s.index * CHUNK_SECONDS)}] ${s.track === 'mic' ? 'Yo' : 'Ellos'}: ${s.text}`)
+    .sort((a, b) => a.startMs - b.startMs || a.track.localeCompare(b.track))
+    .map((s) => `[${formatTime(Math.floor(s.startMs / 1000))}] ${s.track === 'mic' ? 'Yo' : 'Ellos'}: ${s.text}`)
     .join('\n');
 }
 
 const SYSTEM_PROMPT = `Eres un asistente que redacta minutas de reuniones de trabajo en español.
-Recibes una transcripción automática por tramos de ${CHUNK_SECONDS} segundos y dos pistas:
+Recibes una transcripción automática en orden cronológico: cada línea es un bloque de habla de una pista, con la hora
+en que empezó. Las pistas son:
 - "Yo": el micrófono de quien grabó la reunión.
-- "Ellos": el audio de los demás participantes, mezclado.
+- "Ellos": el audio de los demás participantes, mezclado. Un bloque "Ellos" puede incluir a varias personas.
 Instrucciones:
 - Hablantes: las líneas "Yo:" son siempre de "Yo". Las líneas "Ellos:" NUNCA son de "Yo": pertenecen a otras personas.
   Dentro de "Ellos", separa a las personas por el contexto (quién nombra a quién, quién responde, quién se presenta)

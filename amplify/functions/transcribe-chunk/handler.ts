@@ -15,7 +15,7 @@ type Input = { bucket: string; key: string };
 export const handler = async ({ bucket, key }: Input): Promise<Segment> => {
   const match = key.match(/\/(\d+)-(mic|sys)\.wav$/);
   if (!match) throw new Error(`Unexpected chunk key: ${key}`);
-  const index = Number(match[1]);
+  const startMs = Number(match[1]);
   const track = match[2] as Track;
 
   const object = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
@@ -43,5 +43,5 @@ export const handler = async ({ bucket, key }: Input): Promise<Segment> => {
   const body = JSON.parse(new TextDecoder().decode(response.body));
   const text = String(body.choices?.[0]?.message?.content ?? '').trim();
 
-  return { index, track, text: text === SILENCE ? '' : text };
+  return { startMs, track, text: text === SILENCE ? '' : text };
 };

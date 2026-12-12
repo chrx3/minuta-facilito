@@ -5,6 +5,7 @@
 mod app;
 mod audio;
 mod backend;
+mod permissions;
 mod scenes;
 mod selftest;
 mod theme;
@@ -40,6 +41,10 @@ fn main() {
                 eprintln!("record-test falló: {e}");
                 std::process::exit(1);
             }
+        }
+        Some("permissions") => {
+            println!("micrófono: {:?}", permissions::microphone());
+            println!("audio del sistema: {:?}", permissions::system_audio());
         }
         _ => run_app(),
     }

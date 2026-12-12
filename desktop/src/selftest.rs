@@ -100,7 +100,7 @@ pub fn record(args: &[String]) -> Result<(), String> {
     println!("grabando {seconds} s (audio del sistema: {})", recorder.capturing_sys);
     for i in 0..seconds {
         std::thread::sleep(std::time::Duration::from_secs(1));
-        println!("{:>3}s  Yo {:.3}  Ellos {:.3}", i + 1, recorder.levels.get(Track::Mic), recorder.levels.get(Track::Sys));
+        println!("{:>3}s  Yo {:.5}  Ellos {:.5}", i + 1, recorder.levels.get(Track::Mic), recorder.levels.get(Track::Sys));
     }
     recorder.stop();
     println!("listo");

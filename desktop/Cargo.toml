@@ -30,7 +30,13 @@ tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "time", "
 zeroize = "1.9.2"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_System_Console"] }
+windows-sys = { version = "0.61", features = ["Win32_System_Console", "Win32_System_Registry"] }
+
+# Microphone permission status and prompt (already built as part of Rune's media support).
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "AVCaptureDevice", "AVMediaFormat", "block2"] }
 
 # Rune patches these crates in its own workspace; Cargo doesn't inherit [patch] from a git
 # dependency, so they are repeated here at the same rev (crates/rune/README.md, "Depending on Rune").

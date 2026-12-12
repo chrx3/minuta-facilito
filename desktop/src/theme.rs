@@ -21,6 +21,8 @@ pub struct Tokens {
     pub progress_soft: Color,
     pub danger: Color,
     pub danger_soft: Color,
+    pub warn: Color,
+    pub warn_soft: Color,
     pub rec: Color,
 }
 
@@ -43,6 +45,8 @@ pub fn tokens(dark: bool) -> Tokens {
             progress_soft: oklch(0.29, 0.05, 255.0),
             danger: oklch(0.76, 0.14, 25.0),
             danger_soft: oklch(0.29, 0.06, 25.0),
+            warn: oklch(0.82, 0.12, 80.0),
+            warn_soft: oklch(0.3, 0.05, 70.0),
             rec: oklch(0.6, 0.22, 27.0),
         }
     } else {
@@ -63,6 +67,8 @@ pub fn tokens(dark: bool) -> Tokens {
             progress_soft: oklch(0.955, 0.03, 255.0),
             danger: oklch(0.5, 0.19, 27.0),
             danger_soft: oklch(0.965, 0.025, 25.0),
+            warn: oklch(0.47, 0.12, 60.0),
+            warn_soft: oklch(0.96, 0.05, 85.0),
             rec: oklch(0.6, 0.22, 27.0),
         }
     }

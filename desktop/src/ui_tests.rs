@@ -3,7 +3,8 @@
 
 use rune::{Env, Key, KeyEvent, Runtime};
 
-use crate::app::{Screen, State, Tab};
+use crate::app::{Onboarding, Screen, State, Tab};
+use crate::permissions::Perm;
 use crate::backend::config::BackendConfig;
 use crate::ui::view;
 
@@ -80,4 +81,18 @@ fn tabs_switch_between_meetings_and_tasks() {
     rt.click("tab-tasks");
     rt.frame(DT);
     assert_eq!(rt.state.tab, Tab::Tasks);
+}
+
+#[test]
+fn the_permissions_screen_replaces_the_recorder_until_closed() {
+    let mut rt = runtime(|s| {
+        s.screen = Screen::Main;
+        s.onboarding = Some(Onboarding::new(Perm::Denied, Perm::NotDetermined, true));
+    });
+    assert!(rt.find("settings-mic").is_some());
+    assert!(rt.find("record").is_none());
+    rt.click("onboarding-done");
+    rt.frame(DT);
+    assert!(rt.state.onboarding.is_none());
+    assert!(rt.find("record").is_some());
 }

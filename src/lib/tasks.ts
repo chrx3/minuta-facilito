@@ -3,8 +3,13 @@ import { TASK_COLUMNS, type Task, type TaskStatus } from './client'
 // A change that just arrived from outside this tab (an agent, another device or the meeting pipeline).
 export type Arrival = { kind: 'new' | 'moved' | 'note'; by: string | null }
 
+export function isProposal(task: Task) {
+  return task.status === 'PROPOSED'
+}
+
+/** Board column of a task. Proposals are filtered out before reaching the board. */
 export function statusOf(task: Task): TaskStatus {
-  return task.status ?? 'TODO'
+  return task.status && task.status !== 'PROPOSED' ? task.status : 'TODO'
 }
 
 export function columnLabel(status: TaskStatus) {

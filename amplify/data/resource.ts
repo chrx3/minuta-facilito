@@ -40,7 +40,9 @@ const schema = a.schema({
       meeting: a.belongsTo('Meeting', 'meetingId'),
       title: a.string().required(),
       details: a.string(),
-      status: a.enum(['TODO', 'IN_PROGRESS', 'DONE']),
+      // PROPOSED: suggested by the meeting pipeline or an agent and waiting for review on the meeting page.
+      // It is not on the board until the user approves it (moves it to TODO) or discards it (deletes it).
+      status: a.enum(['PROPOSED', 'TODO', 'IN_PROGRESS', 'DONE']),
       assignee: a.string(),
       dueDate: a.date(),
       source: a.enum(['MEETING', 'USER', 'AGENT']),
@@ -104,7 +106,8 @@ const schema = a.schema({
 
   sendChatMessage: a
     .mutation()
-    .arguments({ conversationId: a.string().required(), text: a.string().required(), timeZone: a.string() })
+    // meetingId: the meeting page the user is chatting from, so the agent knows which meeting "esta reunión" is.
+    .arguments({ conversationId: a.string().required(), text: a.string().required(), timeZone: a.string(), meetingId: a.id() })
     .returns(a.customType({ ok: a.boolean().required(), error: a.string() }))
     .handler(a.handler.function(chatSend))
     .authorization((allow) => [allow.authenticated()]),

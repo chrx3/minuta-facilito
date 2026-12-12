@@ -38,6 +38,7 @@ import {
   columnLabel,
   endSortOrder,
   groupByColumn,
+  isProposal,
   isStatus,
   place,
   placementOver,
@@ -282,7 +283,8 @@ export function BoardView({ onGoToProjects }: { onGoToProjects?: () => void }) {
   useEffect(() => {
     const onError = () => setLoadError('Revisa tu conexión e inténtalo de nuevo.')
     const taskSub = client.models.Task.observeQuery().subscribe({
-      next: ({ items, isSynced }) => applySnapshot(items, isSynced),
+      // Proposals live on their meeting page until approved; once approved they arrive here as new tasks.
+      next: ({ items, isSynced }) => applySnapshot(items.filter((t) => !isProposal(t)), isSynced),
       error: onError,
     })
     const projectSub = client.models.Project.observeQuery().subscribe({ next: ({ items }) => setProjects([...items]), error: onError })

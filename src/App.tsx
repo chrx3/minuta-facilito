@@ -89,7 +89,11 @@ export default function App() {
               />
             )}
             {route.name === 'meeting' && (
-              <MeetingView meetingId={route.meetingId} onBack={() => setRoute({ name: 'project', projectId: route.projectId })} />
+              <MeetingView
+                meetingId={route.meetingId}
+                onBack={() => setRoute({ name: 'project', projectId: route.projectId })}
+                onOpenBoard={() => setRoute({ name: 'board' })}
+              />
             )}
           </motion.div>
         </AnimatePresence>

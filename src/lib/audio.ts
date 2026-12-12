@@ -1,7 +1,7 @@
 export const TARGET_RATE = 16000
 export const MAX_MINUTES = 60
 /** Mirrors MAX_MEETINGS_PER_DAY in amplify/functions/shared/models.ts, which the backend enforces. */
-export const MAX_MEETINGS_PER_DAY = 10
+export const MAX_MEETINGS_PER_DAY = 1000
 const SILENCE_RMS = 0.004
 
 // Each track is cut at pauses in speech, and consecutive utterances of the same track are joined
@@ -368,4 +368,86 @@ export async function fileToChunks(file: File): Promise<{ chunks: Chunk[]; durat
   segmenter.flush()
   merger.flush()
   return { chunks, durationSec: Math.round(decoded.duration) }
+}
+
+// ---------- Voice notes for the assistant ----------
+
+/** Mirrors MAX_VOICE_NOTE_SECONDS in amplify/functions/shared/models.ts, which the backend enforces. */
+export const MAX_VOICE_SECONDS = 60
+const MIN_VOICE_SECONDS = 1
+// Voxtral makes up text for clips with barely any speech, so those are never sent.
+const MIN_VOICE_SPEECH_SECONDS = 0.5
+
+export function voicePath(identityId: string, id: string) {
+  return `meetings/${identityId}/voice/${id}.wav`
+}
+
+export type VoiceClip = { ok: true; wav: Blob; seconds: number } | { ok: false; reason: 'short' | 'silent' }
+
+/** Records a single microphone clip and returns it as a 16 kHz WAV, or why it is not worth transcribing. */
+export class VoiceRecorder {
+  private ctx?: AudioContext
+  private stream?: MediaStream
+  private cleanup?: () => void
+  private parts: Float32Array[] = []
+  private length = 0
+  private onLevel: (level: number) => void
+
+  constructor(onLevel: (level: number) => void) {
+    this.onLevel = onLevel
+  }
+
+  async start() {
+    this.stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    })
+    try {
+      this.ctx = new AudioContext({ sampleRate: TARGET_RATE })
+      this.ctx.createMediaStreamSource(this.stream).disconnect()
+    } catch {
+      await this.ctx?.close()
+      this.ctx = new AudioContext()
+    }
+    await this.ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([TAP_WORKLET], { type: 'text/javascript' })))
+    const source = this.ctx.createMediaStreamSource(this.stream)
+    const node = new AudioWorkletNode(this.ctx, 'tap')
+    node.port.onmessage = (e: MessageEvent<Float32Array>) => {
+      this.parts.push(e.data)
+      this.length += e.data.length
+      let peak = 0
+      for (const v of e.data) peak = Math.max(peak, Math.abs(v))
+      this.onLevel(peak)
+    }
+    source.connect(node)
+    this.cleanup = () => {
+      source.disconnect()
+      node.disconnect()
+    }
+  }
+
+  get seconds() {
+    return this.ctx ? this.length / this.ctx.sampleRate : 0
+  }
+
+  /** Stops recording. Without `keep` the clip is thrown away. */
+  async stop(keep = true): Promise<VoiceClip | null> {
+    const rate = this.ctx?.sampleRate ?? TARGET_RATE
+    this.cleanup?.()
+    this.stream?.getTracks().forEach((t) => t.stop())
+    if (this.ctx && this.ctx.state !== 'closed') await this.ctx.close()
+    if (!keep) return null
+
+    const samples = resample(concat(this.parts, this.length), rate).subarray(0, MAX_VOICE_SECONDS * TARGET_RATE)
+    this.parts = []
+    const seconds = samples.length / TARGET_RATE
+    if (seconds < MIN_VOICE_SECONDS) return { ok: false, reason: 'short' }
+
+    const frame = Math.round(FRAME_SECONDS * TARGET_RATE)
+    let speech = 0
+    for (let offset = 0; offset + frame <= samples.length; offset += frame) {
+      if (rms(samples.subarray(offset, offset + frame)) > SPEECH_RMS) speech += frame
+    }
+    if (speech < MIN_VOICE_SPEECH_SECONDS * TARGET_RATE) return { ok: false, reason: 'silent' }
+    return { ok: true, wav: encodeWav(samples), seconds }
+  }
 }

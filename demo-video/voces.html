@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Voces de «Ellos» · demo Minuta Facilito</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 640px; margin: 40px auto; padding: 0 20px; color: #1d2a2e; }
+  h1 { font-size: 1.25rem; }
+  p.hint { color: #5b6b70; }
+  ol { padding: 0; list-style: none; display: grid; gap: 8px; }
+  li { display: flex; gap: 12px; align-items: center; padding: 10px 14px; border: 1px solid #d8e0e2; border-radius: 10px; }
+  li.current { border-color: #0f766e; background: #ecfdf9; }
+  li.done { opacity: 0.5; }
+  li b { min-width: 56px; }
+  button { font: inherit; padding: 10px 18px; border-radius: 10px; border: 0; background: #0f766e; color: white; cursor: pointer; }
+  button.secondary { background: #e5ecee; color: #1d2a2e; }
+</style>
+</head>
+<body>
+<h1>Voces de «Ellos» para la demo</h1>
+<p class="hint">Comparte esta pestaña con audio en «Grabar también a los demás». Tú dices las líneas de Lucía; cuando termines cada una, pulsa <kbd>Espacio</kbd> y suena la siguiente respuesta.</p>
+<ol id="lines"></ol>
+<p><button id="next">Siguiente (Espacio)</button> <button id="reset" class="secondary">Reiniciar</button></p>
+<script>
+  const lines = [
+    { who: 'Marco', file: '1-marco.m4a', text: 'Los tres sensores del distrito norte ya reportan, pero el gráfico de PM2.5 se corta cuando el valor sube de 35. El eje Y no está bien escalado.' },
+    { who: 'Sofía', file: '2-sofia.m4a', text: 'Sí. La leyenda de alertas no se entiende: el amarillo de precaución se confunde con el naranja del fondo.' },
+    { who: 'Marco', file: '3-marco.m4a', text: 'Sí, me encargo yo de corregir el eje Y del gráfico, y lo dejo listo para el miércoles.' },
+    { who: 'Sofía', file: '4-sofia.m4a', text: 'Yo rediseño la leyenda y la paleta de alertas, y lo entrego el viernes.' },
+    { who: 'Marco', file: '5-marco.m4a', text: 'Nada más por mi parte. Gracias, Lucía, nos vemos el lunes en la prueba.' },
+  ]
+  const list = document.getElementById('lines')
+  const items = lines.map((line) => {
+    const li = document.createElement('li')
+    li.innerHTML = '<b></b><span></span>'
+    li.querySelector('b').textContent = line.who
+    li.querySelector('span').textContent = line.text
+    list.append(li)
+    return li
+  })
+  let index = 0
+  let playing = null
+  function mark() {
+    items.forEach((li, i) => { li.className = i < index ? 'done' : i === index ? 'current' : '' })
+  }
+  function next() {
+    if (playing && !playing.ended) return
+    if (index >= lines.length) return
+    playing = new Audio(lines[index].file)
+    playing.play()
+    playing.addEventListener('ended', () => { index += 1; mark() })
+  }
+  document.getElementById('next').addEventListener('click', next)
+  document.getElementById('reset').addEventListener('click', () => { playing?.pause(); playing = null; index = 0; mark() })
+  document.addEventListener('keydown', (e) => { if (e.code === 'Space') { e.preventDefault(); next() } })
+  mark()
+</script>
+</body>
+</html>

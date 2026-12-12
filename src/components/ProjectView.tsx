@@ -23,7 +23,7 @@ export function ProjectView({ projectId, onOpenMeeting, onBack }: {
   const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
-    const onError = (error: unknown) => setLoadError(error instanceof Error ? error.message : 'No pudimos cargar el proyecto.')
+    const onError = () => setLoadError('Revisa tu conexión e inténtalo de nuevo.')
     client.models.Project.get({ id: projectId })
       .then(({ data }) => {
         setProject(data)

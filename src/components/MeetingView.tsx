@@ -59,7 +59,7 @@ export function MeetingView({ meetingId, onBack }: { meetingId: string; onBack: 
   const [tasks, setTasks] = useState<Task[]>([])
 
   useEffect(() => {
-    const onError = (error: unknown) => setLoadError(error instanceof Error ? error.message : 'No pudimos cargar la reunión.')
+    const onError = () => setLoadError('Revisa tu conexión e inténtalo de nuevo.')
     const meetingSub = client.models.Meeting.observeQuery({ filter: { id: { eq: meetingId } } }).subscribe({
       next: ({ items }) => {
         setMeeting(items[0] ?? null)

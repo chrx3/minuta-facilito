@@ -25,7 +25,7 @@ export function ProjectsView({ onOpen }: { onOpen: (projectId: string) => void }
         setProjects([...items].sort((a, b) => a.name.localeCompare(b.name)))
         setLoaded(true)
       },
-      error: (error: unknown) => setLoadError(error instanceof Error ? error.message : 'No pudimos cargar tus proyectos.'),
+      error: () => setLoadError('Revisa tu conexión e inténtalo de nuevo.'),
     })
     return () => sub.unsubscribe()
   }, [attempt])

@@ -265,7 +265,7 @@ export function BoardView({ onGoToProjects }: { onGoToProjects?: () => void }) {
   }, [later])
 
   useEffect(() => {
-    const onError = (error: unknown) => setLoadError(error instanceof Error ? error.message : 'No pudimos cargar tus tareas.')
+    const onError = () => setLoadError('Revisa tu conexión e inténtalo de nuevo.')
     const taskSub = client.models.Task.observeQuery().subscribe({
       next: ({ items, isSynced }) => applySnapshot(items, isSynced),
       error: onError,

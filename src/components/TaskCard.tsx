@@ -69,7 +69,7 @@ export function TaskCard({ task, projectName, arrival, landing, flight, delay, o
   onMove: (task: Task, status: TaskStatus) => void
   ref?: Ref<HTMLElement>
 }) {
-  const { attributes, listeners, setNodeRef, setActivatorNodeRef, isDragging } = useDraggable({ id: task.id })
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, isDragging } = useDraggable({ id: task.id, attributes: { roleDescription: 'tarea arrastrable' } })
   // dnd-kit and AnimatePresence (popLayout) both need the DOM node.
   const combinedRef = useCallback(
     (node: HTMLElement | null) => {

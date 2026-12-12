@@ -76,7 +76,7 @@ export function AgentsView() {
         setTokens([...items].sort((a, b) => b.createdAt.localeCompare(a.createdAt)))
         setLoaded(true)
       },
-      error: (e: unknown) => setLoadError(e instanceof Error ? e.message : 'No pudimos cargar tus tokens.'),
+      error: () => setLoadError('Revisa tu conexión e inténtalo de nuevo.'),
     })
     return () => sub.unsubscribe()
   }, [attempt])

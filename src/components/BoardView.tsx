@@ -3,29 +3,52 @@ import {
   DndContext,
   DragOverlay,
   KeyboardSensor,
+  MeasuringStrategy,
   MouseSensor,
   TouchSensor,
-  closestCorners,
+  closestCenter,
+  getFirstCollision,
   pointerWithin,
+  rectIntersection,
   useDroppable,
   useSensor,
   useSensors,
+  type Active,
   type Announcements,
   type CollisionDetection,
+  type DragCancelEvent,
   type DragEndEvent,
+  type DragOverEvent,
   type DragStartEvent,
   type KeyboardCoordinateGetter,
+  type Over,
   type ScreenReaderInstructions,
 } from '@dnd-kit/core'
+import { SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { Bot, Inbox, ListChecks, Sparkles, X } from 'lucide-react'
-import { AnimatePresence, LayoutGroup, motion } from 'motion/react'
+import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react'
 import { client, TASK_COLUMNS, type Project, type Task, type TaskStatus } from '../lib/client'
 import { EASE_OUT } from '../lib/motion'
 import { AnimatedCount } from './ui/AnimatedCount'
 import { EmptyState } from './ui/EmptyState'
 import { ErrorState } from './ui/ErrorState'
 import { Skeleton, SkeletonGroup } from './ui/Skeleton'
-import { columnLabel, statusOf, type Arrival } from '../lib/tasks'
+import {
+  arrangeFrozen,
+  columnLabel,
+  endSortOrder,
+  groupByColumn,
+  isStatus,
+  place,
+  placementOver,
+  planDrop,
+  statusContaining,
+  statusOf,
+  toColumns,
+  type Arrival,
+  type Columns,
+  type SortUpdate,
+} from '../lib/tasks'
 import { TaskCard, TaskCardOverlay } from './TaskCard'
 
 const FRESH_MS = 7000
@@ -33,6 +56,10 @@ const TOAST_MS = 6000
 const DROP_MS = 220
 
 type Toast = { id: string; by: string | null; text: string }
+// What the board shows for a task until the server echoes our own write.
+type Override = { status?: TaskStatus; sortOrder: number }
+// Where the dragged card started, to tell a real move from a drop back in place.
+type Origin = { status: TaskStatus; index: number }
 
 function without<T>(record: Record<string, T>, key: string) {
   const next = { ...record }
@@ -48,29 +75,15 @@ function describeArrival(task: Task, arrival: Arrival) {
   return arrival.by ? `comentó en ${name}` : `Nueva nota en ${name}`
 }
 
-// Pointer first (the column under the cursor); keyboard has no pointer, so fall back to rect distance.
-const collisionDetection: CollisionDetection = (args) => {
-  const hits = pointerWithin(args)
-  return hits.length > 0 ? hits : closestCorners(args)
-}
-
-// Arrow left/right jump to the neighbouring column; up/down nudge the card.
-const coordinateGetter: KeyboardCoordinateGetter = (event, { currentCoordinates, context: { over, droppableRects } }) => {
-  const step = event.code === 'ArrowRight' ? 1 : event.code === 'ArrowLeft' ? -1 : 0
-  if (step === 0) {
-    if (event.code === 'ArrowDown') return { x: currentCoordinates.x, y: currentCoordinates.y + 40 }
-    if (event.code === 'ArrowUp') return { x: currentCoordinates.x, y: currentCoordinates.y - 40 }
-    return undefined
-  }
-  const index = TASK_COLUMNS.findIndex((c) => c.status === over?.id)
-  const target = TASK_COLUMNS[Math.max(0, Math.min(TASK_COLUMNS.length - 1, (index === -1 ? 0 : index) + step))]
-  const rect = droppableRects.get(target.status)
-  return rect ? { x: rect.left + 16, y: rect.top + 64 } : undefined
+// Whether the dragged card sits lower than the one it is over, which decides if it lands after it.
+function isBelow(active: Active, over: Over) {
+  const rect = active.rect.current.translated
+  return rect ? rect.top + rect.height / 2 > over.rect.top + over.rect.height / 2 : false
 }
 
 const screenReaderInstructions: ScreenReaderInstructions = {
   draggable:
-    'Para mover la tarea, presiona espacio. Con las flechas izquierda y derecha cambias de columna. Presiona espacio otra vez para soltar o Escape para cancelar.',
+    'Para mover la tarea, presiona espacio. Con las flechas izquierda y derecha cambias de columna y con arriba y abajo, de posición. Presiona espacio otra vez para soltar o Escape para cancelar.',
 }
 
 function BoardSkeleton() {
@@ -94,27 +107,27 @@ function BoardSkeleton() {
   )
 }
 
-function BoardColumn({ status, label, tasks, activeFrom, projectName, arrivals, landingId, intro, onMove }: {
+function BoardColumn({ status, label, tasks, isTarget, sorting, projectName, arrivals, landingId, intro, onMove }: {
   status: TaskStatus
   label: string
   tasks: Task[]
-  // Column the dragged card came from, or null when nothing is being dragged.
-  activeFrom: TaskStatus | null
+  // The dragged card came from another column and is now sitting in this one.
+  isTarget: boolean
+  sorting: boolean
   projectName: Map<string, string>
   arrivals: Record<string, Arrival>
   landingId: string | null
   intro: boolean
   onMove: (task: Task, status: TaskStatus) => void
 }) {
-  const { setNodeRef, isOver } = useDroppable({ id: status })
-  const dragging = activeFrom !== null
-  const showGhost = isOver && dragging && activeFrom !== status
+  const { setNodeRef } = useDroppable({ id: status })
   const headingId = `column-${status}`
+  const ids = useMemo(() => tasks.map((t) => t.id), [tasks])
 
   return (
     <section
       ref={setNodeRef}
-      className={`column column-${status.toLowerCase()}${showGhost ? ' is-target' : ''}`}
+      className={`column column-${status.toLowerCase()}${isTarget ? ' is-target' : ''}`}
       aria-labelledby={headingId}
     >
       <header className="column-head">
@@ -123,34 +136,28 @@ function BoardColumn({ status, label, tasks, activeFrom, projectName, arrivals, 
         <AnimatedCount value={tasks.length} />
       </header>
       <div className="column-body">
-        <AnimatePresence mode="popLayout">
-          {tasks.map((task, index) => (
-            <TaskCard
-              key={task.id}
-              task={task}
-              projectName={projectName.get(task.projectId) ?? 'Proyecto'}
-              arrival={arrivals[task.id]}
-              landing={landingId === task.id}
-              flight={landingId !== task.id}
-              delay={intro ? Math.min(index, 8) * 0.035 : 0}
-              onMove={onMove}
-            />
-          ))}
-        </AnimatePresence>
-        {tasks.length === 0 && !showGhost && (
+        <SortableContext items={ids} strategy={verticalListSortingStrategy}>
+          <AnimatePresence mode="popLayout">
+            {tasks.map((task, index) => (
+              <TaskCard
+                key={task.id}
+                task={task}
+                projectName={projectName.get(task.projectId) ?? 'Proyecto'}
+                arrival={arrivals[task.id]}
+                landing={landingId === task.id}
+                flight={landingId !== task.id}
+                sorting={sorting}
+                delay={intro ? Math.min(index, 8) * 0.035 : 0}
+                onMove={onMove}
+              />
+            ))}
+          </AnimatePresence>
+        </SortableContext>
+        {tasks.length === 0 && (
           <div className="column-empty">
             <Inbox className="icon" size={18} aria-hidden="true" />
             <span>Sin tareas aquí</span>
           </div>
-        )}
-        {showGhost && (
-          <motion.div
-            className="drop-ghost"
-            initial={{ opacity: 0, scale: 0.97 }}
-            animate={{ opacity: 1, scale: 1, transition: { duration: 0.15, ease: EASE_OUT } }}
-          >
-            Soltar en «{label}»
-          </motion.div>
         )}
       </div>
     </section>
@@ -165,9 +172,12 @@ export function BoardView({ onGoToProjects }: { onGoToProjects?: () => void }) {
   const [loadError, setLoadError] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
 
-  // Drag state and optimistic status overrides, so a dropped card never jumps back while the server answers.
+  // Drag state and optimistic overrides (column and position), so a dropped card never jumps back while the server answers.
   const [activeId, setActiveId] = useState<string | null>(null)
-  const [optimistic, setOptimistic] = useState<Record<string, TaskStatus>>({})
+  // Arrangement of the columns while dragging; frozen so live updates cannot reshuffle cards under the cursor.
+  const [dragColumns, setDragColumns] = useState<Columns | null>(null)
+  const [origin, setOrigin] = useState<Origin | null>(null)
+  const [optimistic, setOptimistic] = useState<Record<string, Override>>({})
   const [landingId, setLandingId] = useState<string | null>(null)
   const [moveError, setMoveError] = useState<string | null>(null)
 
@@ -176,6 +186,11 @@ export function BoardView({ onGoToProjects }: { onGoToProjects?: () => void }) {
   const [toasts, setToasts] = useState<Toast[]>([])
   const [intro, setIntro] = useState(true)
 
+  const reduceMotion = useReducedMotion()
+  // Same arrangement as dragColumns, readable by collision detection and the keyboard right after it changes.
+  const columnsRef = useRef<Columns | null>(null)
+  // dnd-kit reports the starting slot right after lifting; announcing it would replace «Levantaste…».
+  const skipFirstOverAnnouncement = useRef(false)
   const previousTasks = useRef<Map<string, Task> | null>(null)
   const syncedOnce = useRef(false)
   const ownMoves = useRef(new Map<string, { status: TaskStatus; at: number }>())
@@ -209,7 +224,7 @@ export function BoardView({ onGoToProjects }: { onGoToProjects?: () => void }) {
       const ids = Object.keys(current)
       const settled = ids.filter((id) => {
         const task = items.find((t) => t.id === id)
-        return !task || statusOf(task) === current[id]
+        return !task || ((current[id].status === undefined || statusOf(task) === current[id].status) && task.sortOrder === current[id].sortOrder)
       })
       return settled.length === 0 ? current : settled.reduce(without, current)
     })
@@ -285,12 +300,17 @@ export function BoardView({ onGoToProjects }: { onGoToProjects?: () => void }) {
   }, [loaded, later])
 
   const displayTasks = useMemo(
-    () => tasks.map((t) => (optimistic[t.id] ? { ...t, status: optimistic[t.id] } : t)),
+    () => tasks.map((t) => (optimistic[t.id] ? { ...t, ...optimistic[t.id] } : t)),
     [tasks, optimistic],
   )
   const projectName = useMemo(() => new Map(projects.map((p) => [p.id, p.name])), [projects])
-  const visible = projectFilter ? displayTasks.filter((t) => t.projectId === projectFilter) : displayTasks
+  const visible = useMemo(
+    () => (projectFilter ? displayTasks.filter((t) => t.projectId === projectFilter) : displayTasks),
+    [displayTasks, projectFilter],
+  )
+  const columns = useMemo(() => (dragColumns ? arrangeFrozen(visible, dragColumns) : groupByColumn(visible)), [visible, dragColumns])
   const activeTask = activeId ? displayTasks.find((t) => t.id === activeId) ?? null : null
+  const activeColumn = dragColumns && activeId ? statusContaining(dragColumns, activeId) : null
 
   function retry() {
     setLoadError(null)
@@ -300,21 +320,37 @@ export function BoardView({ onGoToProjects }: { onGoToProjects?: () => void }) {
     setAttempt((n) => n + 1)
   }
 
-  async function moveTask(task: Task, status: TaskStatus) {
-    ownMoves.current.set(task.id, { status, at: Date.now() })
+  // One write per move (plus the rewrites of a crowded column, which is rare). `updates` starts with the moved task.
+  async function saveMove(task: Task, status: TaskStatus, updates: SortUpdate[]) {
+    const changesColumn = status !== statusOf(task)
+    if (changesColumn) ownMoves.current.set(task.id, { status, at: Date.now() })
     setMoveError(null)
-    setOptimistic((current) => ({ ...current, [task.id]: status }))
-    // Only drop our own override, never a newer one from a second move of the same task.
-    const release = () => setOptimistic((current) => (current[task.id] === status ? without(current, task.id) : current))
-    try {
-      const { errors } = await client.models.Task.update({ id: task.id, status })
-      if (errors?.length) throw new Error(errors[0].message)
-      await client.models.Activity.create({
-        taskId: task.id,
-        actorType: 'USER',
-        actorName: 'Tú',
-        action: `Movió la tarea a ${TASK_COLUMNS.find((c) => c.status === status)?.label}`,
+    const overrides: Record<string, Override> = Object.fromEntries(
+      updates.map(({ id, sortOrder }) => [id, id === task.id && changesColumn ? { status, sortOrder } : { sortOrder }]),
+    )
+    setOptimistic((current) => ({ ...current, ...overrides }))
+    // Only drop our own overrides, never a newer one from a second move of the same task.
+    const release = () =>
+      setOptimistic((current) => {
+        const held = Object.keys(overrides).filter((id) => current[id] === overrides[id])
+        return held.length === 0 ? current : held.reduce(without, current)
       })
+    try {
+      const results = await Promise.all(
+        updates.map(({ id, sortOrder }) =>
+          client.models.Task.update(id === task.id && changesColumn ? { id, sortOrder, status } : { id, sortOrder }),
+        ),
+      )
+      const failed = results.find((result) => result.errors?.length)
+      if (failed) throw new Error(failed.errors?.[0].message)
+      if (changesColumn) {
+        await client.models.Activity.create({
+          taskId: task.id,
+          actorType: 'USER',
+          actorName: 'Tú',
+          action: `Movió la tarea a ${TASK_COLUMNS.find((c) => c.status === status)?.label}`,
+        })
+      }
       // If the subscription never echoes the update, stop holding the override.
       later(release, 5000)
     } catch {
@@ -323,33 +359,155 @@ export function BoardView({ onGoToProjects }: { onGoToProjects?: () => void }) {
     }
   }
 
+  // The "Mover a…" menu sends the task to the end of the chosen column.
+  function moveToColumn(task: Task, status: TaskStatus) {
+    const destination = displayTasks.filter((t) => statusOf(t) === status)
+    void saveMove(task, status, [{ id: task.id, sortOrder: endSortOrder(destination) }])
+  }
+
+  function setArrangement(next: Columns | null) {
+    columnsRef.current = next
+    setDragColumns(next)
+  }
+
   function onDragStart({ active }: DragStartEvent) {
-    setActiveId(String(active.id))
+    const id = String(active.id)
+    const arranged = toColumns(groupByColumn(visible))
+    const status = statusContaining(arranged, id)
+    setOrigin(status ? { status, index: arranged[status].indexOf(id) } : null)
+    setActiveId(id)
+    setArrangement(arranged)
+    skipFirstOverAnnouncement.current = true
+  }
+
+  // Crossing into another column moves the card there right away so that column opens a slot for it.
+  // Reordering inside a column needs no state: the sortable list shifts the cards with transforms.
+  function onDragOver({ active, over }: DragOverEvent) {
+    const arranged = columnsRef.current
+    if (!arranged || !over) return
+    const id = String(active.id)
+    const placement = placementOver(arranged, id, String(over.id), isBelow(active, over))
+    if (placement && placement.status !== statusContaining(arranged, id)) setArrangement(place(arranged, id, placement))
+  }
+
+  function finishDrag(taskId: string) {
+    setActiveId(null)
+    setOrigin(null)
+    setDragColumns(null)
+    // The overlay flies into the new slot; keep the real card hidden until it lands.
+    if (reduceMotion) return
+    setLandingId(taskId)
+    later(() => setLandingId(null), DROP_MS + 40)
   }
 
   function onDragEnd({ active, over }: DragEndEvent) {
-    setActiveId(null)
-    const task = displayTasks.find((t) => t.id === active.id)
-    const target = over ? (String(over.id) as TaskStatus) : null
-    if (!task || !target || target === statusOf(task)) return
-    // The overlay flies into the new slot; keep the real card hidden until it lands.
-    setLandingId(task.id)
-    later(() => setLandingId(null), DROP_MS + 40)
-    void moveTask(task, target)
+    const id = String(active.id)
+    const arranged = columnsRef.current
+    const task = displayTasks.find((t) => t.id === id)
+    finishDrag(id)
+    // Dropped outside the columns: the card goes back where it was.
+    const placement = arranged && over ? placementOver(arranged, id, String(over.id), isBelow(active, over)) : null
+    if (!arranged || !task || !origin || !placement) return
+
+    const final = place(arranged, id, placement)
+    columnsRef.current = final
+    const list = final[placement.status]
+    const index = list.indexOf(id)
+    if (placement.status === origin.status && index === origin.index) return
+
+    const byId = new Map(displayTasks.map((t) => [t.id, t]))
+    const destination = displayTasks.filter((t) => statusOf(t) === placement.status && t.id !== id)
+    void saveMove(task, placement.status, planDrop(destination, id, byId.get(list[index - 1]), byId.get(list[index + 1])))
   }
+
+  function onDragCancel({ active }: DragCancelEvent) {
+    finishDrag(String(active.id))
+  }
+
+  // The column comes from the pointer (or from where the dragged card overlaps when using the keyboard), and the
+  // card from whichever one of that column is nearest to the dragged card's centre.
+  const collisionDetection = useCallback<CollisionDetection>((args) => {
+    const arranged = columnsRef.current
+    if (!arranged) return []
+    const columnArgs = { ...args, droppableContainers: args.droppableContainers.filter((c) => isStatus(String(c.id))) }
+    const pointerHits = pointerWithin(columnArgs)
+    const hit = getFirstCollision(pointerHits.length > 0 ? pointerHits : rectIntersection(columnArgs), 'id')
+    const column = hit === null ? '' : String(hit)
+    if (!isStatus(column)) return []
+    const inColumn = new Set(arranged[column])
+    const cards = args.droppableContainers.filter((c) => inColumn.has(String(c.id)))
+    return cards.length > 0 ? closestCenter({ ...args, droppableContainers: cards }) : [{ id: column }]
+  }, [])
+
+  // Left and right arrows jump to the neighbouring column, up and down to the neighbouring card: the dragged card
+  // is centred on the card it should take the place of, so collision detection picks exactly that one.
+  const coordinateGetter = useCallback<KeyboardCoordinateGetter>((event, { active, currentCoordinates, context: { collisionRect, droppableRects, over } }) => {
+    const arranged = columnsRef.current
+    const stepColumn = event.code === 'ArrowRight' ? 1 : event.code === 'ArrowLeft' ? -1 : 0
+    const stepCard = event.code === 'ArrowDown' ? 1 : event.code === 'ArrowUp' ? -1 : 0
+    if (!arranged || !collisionRect || (stepColumn === 0 && stepCard === 0)) return undefined
+    // dnd-kit only scrolls (without cancelling the key) when the target is off screen; the browser would then scroll too.
+    event.preventDefault()
+    const id = String(active)
+    const status = statusContaining(arranged, id)
+    if (!status) return undefined
+
+    const columnIndex = TASK_COLUMNS.findIndex((c) => c.status === status)
+    const targetStatus = TASK_COLUMNS[Math.max(0, Math.min(TASK_COLUMNS.length - 1, columnIndex + stepColumn))].status
+    const here = arranged[status]
+    const hovered = over && here.includes(String(over.id)) ? String(over.id) : id
+    const index = here.indexOf(hovered)
+    const targetCards = arranged[targetStatus].filter((cardId) => cardId !== id)
+
+    const centreOn = (rect: { left: number; top: number; height: number }, offset = 0) => ({
+      x: rect.left,
+      y: rect.top + rect.height / 2 + offset - collisionRect.height / 2,
+    })
+    if (targetStatus === status) {
+      const rect = droppableRects.get(here[Math.max(0, Math.min(here.length - 1, index + stepCard))])
+      return rect ? centreOn(rect) : currentCoordinates
+    }
+    if (targetCards.length === 0) {
+      const rect = droppableRects.get(targetStatus)
+      return rect ? { x: rect.left + 9, y: rect.top + 56 } : currentCoordinates
+    }
+    // Same position in the neighbouring column; below its last card when it is shorter.
+    const beyondEnd = index >= targetCards.length
+    const rect = droppableRects.get(targetCards[beyondEnd ? targetCards.length - 1 : index])
+    return rect ? centreOn(rect, beyondEnd ? 8 : 0) : currentCoordinates
+  }, [])
 
   const sensors = useSensors(
     useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 220, tolerance: 8 } }),
-    useSensor(KeyboardSensor, { coordinateGetter }),
+    useSensor(KeyboardSensor, { coordinateGetter, scrollBehavior: 'instant' }),
   )
 
   const titleOf = (id: string | number) => displayTasks.find((t) => t.id === id)?.title ?? 'tarea'
+  const slotLabel = (status: TaskStatus, index: number, arranged: Columns) =>
+    `${columnLabel(status)}, posición ${index + 1} de ${arranged[status].length}`
   const announcements: Announcements = {
-    onDragStart: ({ active }) => `Levantaste «${titleOf(active.id)}».`,
-    onDragOver: ({ over }) => (over ? `Sobre la columna ${columnLabel(over.id as TaskStatus)}.` : 'Fuera de las columnas.'),
-    onDragEnd: ({ active, over }) =>
-      over ? `«${titleOf(active.id)}» quedó en ${columnLabel(over.id as TaskStatus)}.` : `«${titleOf(active.id)}» volvió a su lugar.`,
+    onDragStart: ({ active }) => {
+      const arranged = columnsRef.current
+      const status = arranged && statusContaining(arranged, String(active.id))
+      return `Levantaste «${titleOf(active.id)}».${arranged && status ? ` Está en ${slotLabel(status, arranged[status].indexOf(String(active.id)), arranged)}.` : ''}`
+    },
+    onDragOver: ({ active, over }) => {
+      const arranged = columnsRef.current
+      if (skipFirstOverAnnouncement.current) {
+        skipFirstOverAnnouncement.current = false
+        return undefined
+      }
+      if (!over) return 'Fuera de las columnas.'
+      const placement = arranged && placementOver(arranged, String(active.id), String(over.id), isBelow(active, over))
+      return arranged && placement ? `Sobre ${slotLabel(placement.status, placement.index, arranged)}.` : undefined
+    },
+    onDragEnd: ({ active, over }) => {
+      const arranged = columnsRef.current
+      const status = arranged && statusContaining(arranged, String(active.id))
+      if (!over || !arranged || !status) return `«${titleOf(active.id)}» volvió a su lugar.`
+      return `«${titleOf(active.id)}» quedó en ${slotLabel(status, arranged[status].indexOf(String(active.id)), arranged)}.`
+    },
     onDragCancel: ({ active }) => `Cancelaste el movimiento de «${titleOf(active.id)}».`,
   }
 
@@ -411,9 +569,11 @@ export function BoardView({ onGoToProjects }: { onGoToProjects?: () => void }) {
         <DndContext
           sensors={sensors}
           collisionDetection={collisionDetection}
+          measuring={{ droppable: { strategy: MeasuringStrategy.Always } }}
           onDragStart={onDragStart}
+          onDragOver={onDragOver}
           onDragEnd={onDragEnd}
-          onDragCancel={() => setActiveId(null)}
+          onDragCancel={onDragCancel}
           accessibility={{ announcements, screenReaderInstructions }}
         >
           <LayoutGroup id="board">
@@ -423,19 +583,20 @@ export function BoardView({ onGoToProjects }: { onGoToProjects?: () => void }) {
                   key={col.status}
                   status={col.status}
                   label={col.label}
-                  tasks={visible.filter((t) => statusOf(t) === col.status)}
-                  activeFrom={activeTask ? statusOf(activeTask) : null}
+                  tasks={columns[col.status]}
+                  isTarget={activeColumn === col.status && activeColumn !== origin?.status}
+                  sorting={activeId !== null}
                   projectName={projectName}
                   arrivals={arrivals}
                   landingId={landingId}
                   intro={intro}
-                  onMove={moveTask}
+                  onMove={moveToColumn}
                 />
               ))}
             </div>
           </LayoutGroup>
           <DragOverlay
-            dropAnimation={{ duration: DROP_MS, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', sideEffects: null }}
+            dropAnimation={reduceMotion ? null : { duration: DROP_MS, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', sideEffects: null }}
           >
             {activeTask && <TaskCardOverlay task={activeTask} projectName={projectName.get(activeTask.projectId) ?? 'Proyecto'} />}
           </DragOverlay>

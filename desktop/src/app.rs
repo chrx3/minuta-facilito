@@ -13,7 +13,7 @@ use crate::backend::appsync::{Meeting, Project, Task};
 use crate::backend::config::BackendConfig;
 use crate::backend::session::Session;
 
-const MIC_SILENT: &str = if cfg!(target_os = "macos") {
+pub const MIC_SILENT: &str = if cfg!(target_os = "macos") {
     "Tu micrófono no está entregando audio. Revisa que esta app tenga permiso en Configuración del Sistema › Privacidad y seguridad › Micrófono."
 } else {
     "Tu micrófono no está entregando audio. Revisa Configuración › Privacidad y seguridad › Micrófono y que no esté silenciado."
@@ -94,6 +94,8 @@ pub struct State {
     pub uploaded: usize,
     pub rec_error: Option<String>,
     pub rec_notice: Option<String>,
+    /// The microphone has delivered only exact zeros for a while (no permission, or muted).
+    pub mic_silent: bool,
     pub can_retry: bool,
     pub last_created: Option<String>,
 
@@ -141,6 +143,7 @@ impl State {
             uploaded: 0,
             rec_error: None,
             rec_notice: None,
+            mic_silent: false,
             can_retry: false,
             last_created: None,
             tab: Tab::Meetings,
@@ -332,6 +335,7 @@ pub fn start_recording(s: &mut State) {
     let (Some(rt), Some(handle)) = (s.rt.clone(), s.handle.clone()) else { return };
     s.rec_error = None;
     s.rec_notice = None;
+    s.mic_silent = false;
     s.last_created = None;
     s.phase = Phase::Starting;
     let capture_sys = s.capture_sys;
@@ -510,9 +514,7 @@ fn start_ticker(s: &State, levels: Arc<crate::audio::capture::Levels>) {
                 s.level_sys = levels.get(Track::Sys);
                 s.mic_heard |= s.level_mic > 0.0;
                 // Exact digital silence is what a denied or muted microphone delivers.
-                if s.elapsed >= 5 && !s.mic_heard && s.rec_notice.is_none() {
-                    s.rec_notice = Some(MIC_SILENT.into());
-                }
+                s.mic_silent = s.elapsed >= 5 && !s.mic_heard && !s.reconnecting_mic;
                 let _ = tx.send(true);
                 if s.elapsed >= MAX_MINUTES * 60 {
                     stop_recording(s);

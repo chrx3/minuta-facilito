@@ -417,6 +417,9 @@ fn recording_live(s: &State, t: &Tokens, k: &Kit) -> El {
         n => format!("{n} tramos con voz subidos"),
     };
     c = c.child(muted(t, format!("{uploaded} · máximo {MAX_MINUTES} minutos")));
+    if s.mic_silent {
+        c = c.child(Callout::warning().description(app::MIC_SILENT).role("status").build(k).key("mic-silent"));
+    }
     if let Some(n) = &s.rec_notice {
         c = c.child(Callout::warning().description(n.clone()).role("status").build(k));
     }

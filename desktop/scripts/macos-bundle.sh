@@ -16,6 +16,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+  <key>CFBundleDevelopmentRegion</key><string>es</string>
   <key>CFBundleName</key><string>Minuta Facilito</string>
   <key>CFBundleDisplayName</key><string>Minuta Facilito</string>
   <key>CFBundleIdentifier</key><string>app.minutafacilito.desktop</string>

@@ -2,12 +2,18 @@ import { useState } from 'react'
 import { Authenticator, useAuthenticator } from '@aws-amplify/ui-react'
 import { ProjectsView } from './components/ProjectsView'
 import { BoardView } from './components/BoardView'
+import { ProjectView } from './components/ProjectView'
+import { MeetingView } from './components/MeetingView'
 
-type View = 'board' | 'projects'
+type Route =
+  | { name: 'board' }
+  | { name: 'projects' }
+  | { name: 'project'; projectId: string }
+  | { name: 'meeting'; projectId: string; meetingId: string }
 
 export default function App() {
   const { authStatus, user, signOut } = useAuthenticator((ctx) => [ctx.authStatus, ctx.user])
-  const [view, setView] = useState<View>('board')
+  const [route, setRoute] = useState<Route>({ name: 'board' })
 
   if (authStatus !== 'authenticated') {
     return (
@@ -19,13 +25,15 @@ export default function App() {
     )
   }
 
+  const inProjects = route.name !== 'board'
+
   return (
     <div className="shell">
       <header className="topbar">
         <span className="brand">Minuta Facilito</span>
         <nav>
-          <button className={view === 'board' ? 'active' : ''} onClick={() => setView('board')}>Mi tablero</button>
-          <button className={view === 'projects' ? 'active' : ''} onClick={() => setView('projects')}>Proyectos</button>
+          <button className={!inProjects ? 'active' : ''} onClick={() => setRoute({ name: 'board' })}>Mi tablero</button>
+          <button className={inProjects ? 'active' : ''} onClick={() => setRoute({ name: 'projects' })}>Proyectos</button>
         </nav>
         <span className="user">
           {user?.signInDetails?.loginId}
@@ -33,7 +41,18 @@ export default function App() {
         </span>
       </header>
       <main className="content">
-        {view === 'board' ? <BoardView /> : <ProjectsView />}
+        {route.name === 'board' && <BoardView />}
+        {route.name === 'projects' && <ProjectsView onOpen={(projectId) => setRoute({ name: 'project', projectId })} />}
+        {route.name === 'project' && (
+          <ProjectView
+            projectId={route.projectId}
+            onBack={() => setRoute({ name: 'projects' })}
+            onOpenMeeting={(meetingId) => setRoute({ name: 'meeting', projectId: route.projectId, meetingId })}
+          />
+        )}
+        {route.name === 'meeting' && (
+          <MeetingView meetingId={route.meetingId} onBack={() => setRoute({ name: 'project', projectId: route.projectId })} />
+        )}
       </main>
     </div>
   )

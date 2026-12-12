@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { client, type Project } from '../lib/client'
 
-export function ProjectsView() {
+export function ProjectsView({ onOpen }: { onOpen: (projectId: string) => void }) {
   const [projects, setProjects] = useState<Project[]>([])
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
@@ -34,9 +34,11 @@ export function ProjectsView() {
       ) : (
         <ul className="cards">
           {projects.map((p) => (
-            <li key={p.id} className="card">
-              <strong>{p.name}</strong>
-              {p.description && <p>{p.description}</p>}
+            <li key={p.id}>
+              <button className="card card-button" onClick={() => onOpen(p.id)}>
+                <strong>{p.name}</strong>
+                {p.description && <p>{p.description}</p>}
+              </button>
             </li>
           ))}
         </ul>

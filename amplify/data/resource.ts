@@ -1,4 +1,6 @@
 import { type ClientSchema, a, defineData } from '@aws-amplify/backend';
+import { startProcessing } from '../functions/start-processing/resource';
+import { summarizeMeeting } from '../functions/summarize-meeting/resource';
 
 const schema = a.schema({
   Project: a
@@ -53,7 +55,14 @@ const schema = a.schema({
       note: a.string(),
     })
     .authorization((allow) => [allow.owner()]),
-});
+
+  processMeeting: a
+    .mutation()
+    .arguments({ meetingId: a.id().required(), identityId: a.string().required() })
+    .returns(a.customType({ ok: a.boolean().required(), error: a.string() }))
+    .handler(a.handler.function(startProcessing))
+    .authorization((allow) => [allow.authenticated()]),
+}).authorization((allow) => [allow.resource(startProcessing), allow.resource(summarizeMeeting)]);
 
 export type Schema = ClientSchema<typeof schema>;
 

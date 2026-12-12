@@ -1,11 +1,109 @@
 import { defineBackend } from '@aws-amplify/backend';
+import { Duration, Stack } from 'aws-cdk-lib';
+import * as iam from 'aws-cdk-lib/aws-iam';
+import * as logs from 'aws-cdk-lib/aws-logs';
+import * as sfn from 'aws-cdk-lib/aws-stepfunctions';
+import * as tasks from 'aws-cdk-lib/aws-stepfunctions-tasks';
 import { auth } from './auth/resource';
 import { data } from './data/resource';
+import { storage } from './storage/resource';
+import { startProcessing } from './functions/start-processing/resource';
+import { transcribeChunk } from './functions/transcribe-chunk/resource';
+import { summarizeMeeting } from './functions/summarize-meeting/resource';
+import { SUMMARY_MODEL_ID, TRANSCRIBE_MODEL_ID } from './functions/shared/models';
 
-/**
- * @see https://docs.amplify.aws/react/build-a-backend/ to add storage, functions, and more
- */
-defineBackend({
+const backend = defineBackend({
   auth,
   data,
+  storage,
+  startProcessing,
+  transcribeChunk,
+  summarizeMeeting,
 });
+
+const startFn = backend.startProcessing.resources.lambda;
+const transcribeFn = backend.transcribeChunk.resources.lambda;
+const summarizeFn = backend.summarizeMeeting.resources.lambda;
+const bucket = backend.storage.resources.bucket;
+
+// Raw meeting audio is only needed until the minuta is generated.
+backend.storage.resources.cfnResources.cfnBucket.lifecycleConfiguration = {
+  rules: [{ id: 'expire-meeting-audio', status: 'Enabled', prefix: 'meetings/', expirationInDays: 7 }],
+};
+
+// --- Bedrock permissions (least privilege: only the two models we call) ---
+const pipelineStack = Stack.of(startFn);
+const { account, region } = pipelineStack;
+transcribeFn.addToRolePolicy(
+  new iam.PolicyStatement({
+    actions: ['bedrock:InvokeModel'],
+    resources: [`arn:aws:bedrock:${region}::foundation-model/${TRANSCRIBE_MODEL_ID}`],
+  }),
+);
+// The "us." inference profile may route to any US Region, so every destination model ARN is needed.
+const claudeModel = SUMMARY_MODEL_ID.replace(/^us\./, '');
+summarizeFn.addToRolePolicy(
+  new iam.PolicyStatement({
+    actions: ['bedrock:InvokeModel'],
+    resources: [
+      `arn:aws:bedrock:${region}:${account}:inference-profile/${SUMMARY_MODEL_ID}`,
+      ...['us-east-1', 'us-east-2', 'us-west-2'].map((r) => `arn:aws:bedrock:${r}::foundation-model/${claudeModel}`),
+    ],
+  }),
+);
+
+// --- S3 access to the audio chunks ---
+bucket.grantRead(transcribeFn, 'meetings/*');
+startFn.addToRolePolicy(
+  new iam.PolicyStatement({
+    actions: ['s3:ListBucket'],
+    resources: [bucket.bucketArn],
+    conditions: { StringLike: { 's3:prefix': ['meetings/*'] } },
+  }),
+);
+backend.startProcessing.addEnvironment('AUDIO_BUCKET', bucket.bucketName);
+
+// --- Step Functions pipeline: transcribe chunks in parallel, then summarize ---
+const transcribeEach = new sfn.Map(pipelineStack, 'TranscribeChunks', {
+  itemsPath: '$.chunks',
+  maxConcurrency: 8,
+  resultPath: '$.segments',
+}).itemProcessor(
+  new tasks.LambdaInvoke(pipelineStack, 'TranscribeChunk', {
+    lambdaFunction: transcribeFn,
+    payloadResponseOnly: true,
+  }).addRetry({ errors: ['States.ALL'], maxAttempts: 3, interval: Duration.seconds(3), backoffRate: 2 }),
+);
+
+const summarize = new tasks.LambdaInvoke(pipelineStack, 'SummarizeMeeting', {
+  lambdaFunction: summarizeFn,
+  payload: sfn.TaskInput.fromObject({
+    'meetingId.$': '$.meetingId',
+    'owner.$': '$.owner',
+    'meetingDate.$': '$.meetingDate',
+    'segments.$': '$.segments',
+  }),
+  payloadResponseOnly: true,
+}).addRetry({ errors: ['States.ALL'], maxAttempts: 2, interval: Duration.seconds(5), backoffRate: 2 });
+
+const markFailed = new tasks.LambdaInvoke(pipelineStack, 'MarkMeetingFailed', {
+  lambdaFunction: summarizeFn,
+  payload: sfn.TaskInput.fromObject({ mode: 'error', 'meetingId.$': '$.meetingId', 'error.$': '$.error' }),
+  payloadResponseOnly: true,
+});
+
+transcribeEach.addCatch(markFailed, { resultPath: '$.error' });
+summarize.addCatch(markFailed, { resultPath: '$.error' });
+
+const pipeline = new sfn.StateMachine(pipelineStack, 'MeetingPipeline', {
+  definitionBody: sfn.DefinitionBody.fromChainable(transcribeEach.next(summarize)),
+  timeout: Duration.minutes(15),
+  logs: {
+    destination: new logs.LogGroup(pipelineStack, 'MeetingPipelineLogs', { retention: logs.RetentionDays.ONE_MONTH }),
+    level: sfn.LogLevel.ERROR,
+  },
+});
+pipeline.grantStartExecution(startFn);
+backend.startProcessing.addEnvironment('PIPELINE_ARN', pipeline.stateMachineArn);
+
+backend.addOutput({ custom: { pipelineArn: pipeline.stateMachineArn } });

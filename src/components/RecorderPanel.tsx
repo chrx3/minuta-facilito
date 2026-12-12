@@ -213,9 +213,18 @@ export function RecorderPanel({ projectId, onCreated }: { projectId: string; onC
                 />
                 <span className="switch-text">
                   <strong>Grabar también a los demás</strong>
-                  <span>Audio de Zoom, Meet, Teams…</span>
+                  <span>{supportsSystemAudio() ? 'Audio de Zoom, Meet, Teams…' : 'Avanzado: con un dispositivo virtual como BlackHole o VB-Cable'}</span>
                 </span>
               </label>
+              {!supportsSystemAudio() && !captureSystem && (
+                <p className="callout is-info">
+                  <Info className="icon" size={16} aria-hidden="true" />
+                  <span>
+                    Este navegador no puede grabar el audio de otra pestaña. Para grabar a los demás, abre Minuta Facilito en <b>Chrome o Edge</b>,
+                    o sube la grabación de tu reunión con <b>"Subir audio o video"</b>.
+                  </span>
+                </p>
+              )}
               {captureSystem && (
                 <label className="rec-source">
                   <span>De dónde sale su audio</span>
@@ -249,7 +258,7 @@ export function RecorderPanel({ projectId, onCreated }: { projectId: string; onC
                   <span>
                     {inputs.some((d) => d.isVirtual)
                       ? 'Envía el audio de la reunión a ese dispositivo'
-                      : 'Instala un dispositivo virtual (BlackHole en Mac, VB-Cable en Windows) y envía ahí el audio de la reunión'}
+                      : 'Opción avanzada: instala un dispositivo virtual (BlackHole en Mac, VB-Cable en Windows) y envía ahí el audio de la reunión'}
                     {' '}(en Mac, con un "Dispositivo de salida múltiple" para seguir escuchando). Usa audífonos para no grabar dos veces a los demás.
                   </span>
                 </p>

@@ -4,10 +4,12 @@ import { ProjectsView } from './components/ProjectsView'
 import { BoardView } from './components/BoardView'
 import { ProjectView } from './components/ProjectView'
 import { MeetingView } from './components/MeetingView'
+import { AgentsView } from './components/AgentsView'
 
 type Route =
   | { name: 'board' }
   | { name: 'projects' }
+  | { name: 'agents' }
   | { name: 'project'; projectId: string }
   | { name: 'meeting'; projectId: string; meetingId: string }
 
@@ -25,15 +27,16 @@ export default function App() {
     )
   }
 
-  const inProjects = route.name !== 'board'
+  const inProjects = route.name === 'projects' || route.name === 'project' || route.name === 'meeting'
 
   return (
     <div className="shell">
       <header className="topbar">
         <span className="brand">Minuta Facilito</span>
         <nav>
-          <button className={!inProjects ? 'active' : ''} onClick={() => setRoute({ name: 'board' })}>Mi tablero</button>
+          <button className={route.name === 'board' ? 'active' : ''} onClick={() => setRoute({ name: 'board' })}>Mi tablero</button>
           <button className={inProjects ? 'active' : ''} onClick={() => setRoute({ name: 'projects' })}>Proyectos</button>
+          <button className={route.name === 'agents' ? 'active' : ''} onClick={() => setRoute({ name: 'agents' })}>Agentes</button>
         </nav>
         <span className="user">
           {user?.signInDetails?.loginId}
@@ -42,6 +45,7 @@ export default function App() {
       </header>
       <main className="content">
         {route.name === 'board' && <BoardView />}
+        {route.name === 'agents' && <AgentsView />}
         {route.name === 'projects' && <ProjectsView onOpen={(projectId) => setRoute({ name: 'project', projectId })} />}
         {route.name === 'project' && (
           <ProjectView

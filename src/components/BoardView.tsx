@@ -47,12 +47,14 @@ export function BoardView() {
             {visible
               .filter((t) => (t.status ?? 'TODO') === col.status)
               .map((t) => (
-                <article key={t.id} className="task">
+                <article key={t.id} className={t.lastNoteBy ? 'task agent-touched' : 'task'}>
                   <span className="tag">{projectName.get(t.projectId) ?? 'Proyecto'}</span>
                   <strong>{t.title}</strong>
                   {t.assignee && <span className="meta">👤 {t.assignee}</span>}
                   {t.dueDate && <span className="meta">📅 {t.dueDate}</span>}
-                  {t.lastNote && <span className="note">{t.source === 'AGENT' ? '🤖 ' : ''}{t.lastNote}</span>}
+                  {t.lastNote && (
+                    <span className="note">{t.lastNoteBy ? <><strong>🤖 {t.lastNoteBy}:</strong> </> : ''}{t.lastNote}</span>
+                  )}
                   <div className="actions">
                     {TASK_COLUMNS.filter((c) => c.status !== col.status).map((c) => (
                       <button key={c.status} className="small" onClick={() => moveTask(t, c.status)}>→ {c.label}</button>

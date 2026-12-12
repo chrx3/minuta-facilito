@@ -1,6 +1,8 @@
 import { type ClientSchema, a, defineData } from '@aws-amplify/backend';
 import { startProcessing } from '../functions/start-processing/resource';
 import { summarizeMeeting } from '../functions/summarize-meeting/resource';
+import { issueApiToken } from '../functions/issue-api-token/resource';
+import { mcpServer } from '../functions/mcp-server/resource';
 
 const schema = a.schema({
   Project: a
@@ -41,6 +43,8 @@ const schema = a.schema({
       dueDate: a.date(),
       source: a.enum(['MEETING', 'USER', 'AGENT']),
       lastNote: a.string(),
+      // Name of the agent that wrote lastNote through the MCP server; empty for notes written by people.
+      lastNoteBy: a.string(),
       // Explicit so the pipeline (IAM) can create tasks on behalf of the meeting owner.
       owner: a.string(),
       activity: a.hasMany('Activity', 'taskId'),
@@ -59,13 +63,39 @@ const schema = a.schema({
     })
     .authorization((allow) => [allow.owner()]),
 
+  // Personal tokens for the MCP server. Only the hash is stored; tokens are issued by issueApiToken
+  // so a user cannot write a token record pointing at someone else's data.
+  ApiToken: a
+    .model({
+      label: a.string().required(),
+      tokenHash: a.string().required(),
+      tokenPreview: a.string(),
+      ownerKey: a.string().required(),
+      lastUsedAt: a.datetime(),
+      owner: a.string(),
+    })
+    .secondaryIndexes((index) => [index('tokenHash')])
+    .authorization((allow) => [allow.owner().to(['read', 'delete'])]),
+
+  issueApiToken: a
+    .mutation()
+    .arguments({ label: a.string().required() })
+    .returns(a.customType({ ok: a.boolean().required(), token: a.string(), error: a.string() }))
+    .handler(a.handler.function(issueApiToken))
+    .authorization((allow) => [allow.authenticated()]),
+
   processMeeting: a
     .mutation()
     .arguments({ meetingId: a.id().required(), identityId: a.string().required() })
     .returns(a.customType({ ok: a.boolean().required(), error: a.string() }))
     .handler(a.handler.function(startProcessing))
     .authorization((allow) => [allow.authenticated()]),
-}).authorization((allow) => [allow.resource(startProcessing), allow.resource(summarizeMeeting)]);
+}).authorization((allow) => [
+  allow.resource(startProcessing),
+  allow.resource(summarizeMeeting),
+  allow.resource(issueApiToken),
+  allow.resource(mcpServer),
+]);
 
 export type Schema = ClientSchema<typeof schema>;
 

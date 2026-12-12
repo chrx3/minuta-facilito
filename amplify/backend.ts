@@ -1,5 +1,7 @@
 import { defineBackend } from '@aws-amplify/backend';
 import { Duration, Stack } from 'aws-cdk-lib';
+import * as apigw from 'aws-cdk-lib/aws-apigatewayv2';
+import { HttpLambdaIntegration } from 'aws-cdk-lib/aws-apigatewayv2-integrations';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as sfn from 'aws-cdk-lib/aws-stepfunctions';
@@ -10,6 +12,8 @@ import { storage } from './storage/resource';
 import { startProcessing } from './functions/start-processing/resource';
 import { transcribeChunk } from './functions/transcribe-chunk/resource';
 import { summarizeMeeting } from './functions/summarize-meeting/resource';
+import { issueApiToken } from './functions/issue-api-token/resource';
+import { mcpServer } from './functions/mcp-server/resource';
 import { SUMMARY_MODEL_ID, TRANSCRIBE_MODEL_ID } from './functions/shared/models';
 
 const backend = defineBackend({
@@ -19,6 +23,8 @@ const backend = defineBackend({
   startProcessing,
   transcribeChunk,
   summarizeMeeting,
+  issueApiToken,
+  mcpServer,
 });
 
 const startFn = backend.startProcessing.resources.lambda;
@@ -103,4 +109,24 @@ const pipeline = new sfn.StateMachine(pipelineStack, 'MeetingPipeline', {
 pipeline.grantStartExecution(startFn);
 backend.startProcessing.addEnvironment('PIPELINE_ARN', pipeline.stateMachineArn);
 
-backend.addOutput({ custom: { pipelineArn: pipeline.stateMachineArn } });
+// --- MCP server: public HTTPS endpoint, every request authenticated with a personal token ---
+const mcpApi = new apigw.HttpApi(pipelineStack, 'McpApi', {
+  apiName: 'minuta-facilito-mcp',
+  corsPreflight: {
+    allowOrigins: ['*'],
+    allowMethods: [apigw.CorsHttpMethod.POST, apigw.CorsHttpMethod.OPTIONS],
+    allowHeaders: ['authorization', 'content-type', 'mcp-protocol-version', 'mcp-session-id'],
+  },
+});
+mcpApi.addRoutes({
+  path: '/mcp',
+  methods: [apigw.HttpMethod.POST, apigw.HttpMethod.GET, apigw.HttpMethod.DELETE],
+  integration: new HttpLambdaIntegration('McpIntegration', backend.mcpServer.resources.lambda),
+});
+// Keeps a leaked token or a looping agent from running up costs.
+const mcpStage = mcpApi.defaultStage?.node.defaultChild as apigw.CfnStage;
+mcpStage.defaultRouteSettings = { throttlingRateLimit: 10, throttlingBurstLimit: 20 };
+
+backend.addOutput({
+  custom: { pipelineArn: pipeline.stateMachineArn, mcpUrl: `${mcpApi.apiEndpoint}/mcp` },
+});

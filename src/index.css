@@ -107,3 +107,16 @@ input, select { font: inherit; padding: 8px 10px; border: 1px solid var(--border
 details summary { cursor: pointer; list-style: none; }
 details summary h3 { display: inline; }
 .turn { margin: 6px 0; }
+
+.agents .card { margin-bottom: 16px; }
+.tool-list { margin: 0; padding-left: 18px; }
+.tool-list li { margin: 4px 0; }
+code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+.copy-block { display: flex; gap: 8px; align-items: flex-start; margin: 4px 0 10px; }
+.copy-block pre {
+  flex: 1; margin: 0; padding: 8px 10px; background: #f1f3f5; border-radius: 8px;
+  font-size: 12px; white-space: pre-wrap; word-break: break-all;
+}
+.new-token { border-top: 1px solid var(--border); padding-top: 8px; }
+.token-row strong { flex: 1; }
+.task.agent-touched { border-color: #b9e2da; }

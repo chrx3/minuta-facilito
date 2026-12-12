@@ -68,3 +68,6 @@
   .indeterminate::after { animation: none; width: 100%; opacity: 0.5; }
   .rec-progress > span, .meter-off { transition: none; }
 }
+
+.rec-source { display: flex; flex-direction: column; gap: 6px; font-size: 0.8125rem; color: var(--muted); }
+.rec-source select { width: 100%; color: var(--text); }

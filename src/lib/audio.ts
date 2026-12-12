@@ -219,13 +219,37 @@ export function supportsSystemAudio() {
   return /Chrome|Edg\//.test(ua) && !/Firefox|FxiOS/.test(ua) && 'getDisplayMedia' in navigator.mediaDevices
 }
 
+/** Where the "Ellos" track comes from: a shared tab/screen (Chrome, Edge) or an audio input such as a virtual loopback device (any browser). */
+export type SystemSource = { kind: 'display' } | { kind: 'device'; deviceId: string } | null
+
+const VIRTUAL_DEVICE = /blackhole|vb-?cable|cable output|voicemeeter|loopback|soundflower|monitor of/i
+
+export type AudioInput = { deviceId: string; label: string; isVirtual: boolean }
+
+/**
+ * Lists named audio inputs. Browsers hide the names until the microphone is allowed:
+ * with `askPermission` it requests access first, otherwise unnamed inputs are left out.
+ */
+export async function listAudioInputs(askPermission: boolean): Promise<AudioInput[]> {
+  let devices = await navigator.mediaDevices.enumerateDevices()
+  if (askPermission && devices.some((d) => d.kind === 'audioinput' && !d.label)) {
+    const probe = await navigator.mediaDevices.getUserMedia({ audio: true })
+    probe.getTracks().forEach((t) => t.stop())
+    devices = await navigator.mediaDevices.enumerateDevices()
+  }
+  return devices
+    .filter((d) => d.kind === 'audioinput' && d.label && d.deviceId !== 'default' && d.deviceId !== 'communications')
+    .map((d) => ({ deviceId: d.deviceId, label: d.label, isVirtual: VIRTUAL_DEVICE.test(d.label) }))
+    .sort((a, b) => Number(b.isVirtual) - Number(a.isVirtual))
+}
+
 type RecorderEvents = {
   onChunk: (chunk: Chunk) => void
   onLevel: (track: Track, level: number) => void
   onSystemAudioLost: () => void
 }
 
-/** Records the microphone ("Yo") and, optionally, system audio ("Ellos") as separate 16 kHz mono speech segments. */
+/** Records the microphone ("Yo") and, optionally, the other participants ("Ellos") as separate 16 kHz mono speech segments. */
 export class MeetingRecorder {
   private ctx?: AudioContext
   private streams: MediaStream[] = []
@@ -239,14 +263,14 @@ export class MeetingRecorder {
     this.merger = new TurnMerger(events.onChunk)
   }
 
-  async start(captureSystem: boolean) {
+  async start(source: SystemSource) {
     const mic = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
     })
     this.streams.push(mic)
 
     let system: MediaStream | undefined
-    if (captureSystem) {
+    if (source?.kind === 'display') {
       const display = await navigator.mediaDevices.getDisplayMedia({
         video: true,
         audio: true,
@@ -261,6 +285,13 @@ export class MeetingRecorder {
       }
       audioTracks[0].addEventListener('ended', () => this.events.onSystemAudioLost())
       system = new MediaStream(audioTracks)
+    } else if (source?.kind === 'device') {
+      // A virtual device (BlackHole, VB-Cable…) carries the meeting app's output: keep it unprocessed.
+      system = await navigator.mediaDevices.getUserMedia({
+        audio: { deviceId: { exact: source.deviceId }, echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+      })
+      this.streams.push(system)
+      system.getAudioTracks()[0]?.addEventListener('ended', () => this.events.onSystemAudioLost())
     }
 
     try {

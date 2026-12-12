@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { fetchAuthSession } from 'aws-amplify/auth'
 import { uploadData } from 'aws-amplify/storage'
-import { Info, LoaderCircle, Mic, Monitor, Square, TriangleAlert, Upload, Users, type LucideIcon } from 'lucide-react'
+import { AudioLines, Info, LoaderCircle, Mic, Monitor, Square, TriangleAlert, Upload, Users, type LucideIcon } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { client } from '../lib/client'
 import { formatClock } from '../lib/format'
@@ -11,16 +11,25 @@ import {
   MeetingRecorder,
   chunkPath,
   fileToChunks,
+  listAudioInputs,
   supportsSystemAudio,
+  type AudioInput,
   type Chunk,
+  type SystemSource,
   type Track,
 } from '../lib/audio'
 
 type Phase = 'idle' | 'recording' | 'uploading' | 'processing'
 
+const SCAN = 'scan'
+const DISPLAY = 'display'
+
 export function RecorderPanel({ projectId, onCreated }: { projectId: string; onCreated: (meetingId: string) => void }) {
   const [title, setTitle] = useState('')
   const [captureSystem, setCaptureSystem] = useState(supportsSystemAudio())
+  // 'display' (shared tab/screen) or the deviceId of an audio input carrying the meeting's sound.
+  const [othersSource, setOthersSource] = useState(supportsSystemAudio() ? DISPLAY : '')
+  const [inputs, setInputs] = useState<AudioInput[]>([])
   const [phase, setPhase] = useState<Phase>('idle')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -47,6 +56,27 @@ export function RecorderPanel({ projectId, onCreated }: { projectId: string; onC
   }, [elapsed, phase])
 
   useEffect(() => () => void recorder.current?.stop(), [])
+
+  function applyInputs(found: AudioInput[]) {
+    setInputs(found)
+    setOthersSource((current) => {
+      if (current && (current === DISPLAY || found.some((d) => d.deviceId === current))) return current
+      return supportsSystemAudio() ? DISPLAY : (found.find((d) => d.isVirtual) ?? found[0])?.deviceId ?? ''
+    })
+  }
+
+  function onInputsDenied() {
+    setError('Necesito permiso para el micrófono para ver tus dispositivos de audio.')
+  }
+
+  // Outside Chrome/Edge a device is the only way to record the others, so ask for the names right away.
+  useEffect(() => {
+    if (!captureSystem || phase !== 'idle') return
+    listAudioInputs(!supportsSystemAudio()).then(applyInputs, onInputsDenied)
+    const refresh = () => void listAudioInputs(false).then(applyInputs, onInputsDenied)
+    navigator.mediaDevices.addEventListener('devicechange', refresh)
+    return () => navigator.mediaDevices.removeEventListener('devicechange', refresh)
+  }, [captureSystem, phase])
 
   async function createMeeting(meetingTitle: string) {
     const { identityId } = await fetchAuthSession()
@@ -105,12 +135,17 @@ export function RecorderPanel({ projectId, onCreated }: { projectId: string; onC
         onLevel: (track, level) => setLevels((l) => ({ ...l, [track]: level })),
         onSystemAudioLost: () => {
           setRecordingSystem(false)
-          setNotice('Se dejó de compartir el audio del sistema. Sigo grabando solo tu micrófono.')
+          setNotice('Se perdió el audio de los demás. Sigo grabando solo tu micrófono.')
         },
       })
-      await rec.start(captureSystem)
+      let source: SystemSource = null
+      if (captureSystem) {
+        if (!othersSource) throw new Error('Elige de dónde viene el audio de los demás, o desactiva "Grabar también a los demás".')
+        source = othersSource === DISPLAY ? { kind: 'display' } : { kind: 'device', deviceId: othersSource }
+      }
+      await rec.start(source)
       recorder.current = rec
-      setRecordingSystem(captureSystem)
+      setRecordingSystem(source !== null)
       await createMeeting(title.trim() || `Reunión ${new Date().toLocaleString('es')}`)
       setPhase('recording')
     } catch (err) {
@@ -168,13 +203,12 @@ export function RecorderPanel({ projectId, onCreated }: { projectId: string; onC
                 </div>
               </div>
               <input placeholder="Título (opcional)" aria-label="Título de la reunión" value={title} onChange={(e) => setTitle(e.target.value)} />
-              <label className={supportsSystemAudio() ? 'switch-row' : 'switch-row is-disabled'}>
+              <label className="switch-row">
                 <input
                   type="checkbox"
                   role="switch"
                   className="switch"
                   checked={captureSystem}
-                  disabled={!supportsSystemAudio()}
                   onChange={(e) => setCaptureSystem(e.target.checked)}
                 />
                 <span className="switch-text">
@@ -182,16 +216,42 @@ export function RecorderPanel({ projectId, onCreated }: { projectId: string; onC
                   <span>Audio de Zoom, Meet, Teams…</span>
                 </span>
               </label>
-              {!supportsSystemAudio() && (
-                <p className="callout is-info">
-                  <Info className="icon" size={16} aria-hidden="true" />
-                  <span>Para grabar a los demás participantes usa Chrome o Edge. Aquí puedes grabar tu micrófono o subir un archivo.</span>
-                </p>
-              )}
               {captureSystem && (
+                <label className="rec-source">
+                  <span>De dónde sale su audio</span>
+                  <select
+                    value={othersSource}
+                    onChange={(e) => {
+                      if (e.target.value === SCAN) listAudioInputs(true).then(applyInputs, onInputsDenied)
+                      else setOthersSource(e.target.value)
+                    }}
+                  >
+                    {!othersSource && <option value="">Elige un dispositivo…</option>}
+                    {supportsSystemAudio() && <option value={DISPLAY}>Pestaña o pantalla compartida</option>}
+                    {inputs.map((d) => (
+                      <option key={d.deviceId} value={d.deviceId}>
+                        {d.isVirtual ? `Dispositivo virtual: ${d.label}` : d.label}
+                      </option>
+                    ))}
+                    <option value={SCAN}>Buscar dispositivos de audio…</option>
+                  </select>
+                </label>
+              )}
+              {captureSystem && othersSource === DISPLAY && (
                 <p className="callout is-info">
                   <Monitor className="icon" size={16} aria-hidden="true" />
                   <span>Chrome te pedirá qué compartir: elige la ventana de la reunión o la pantalla completa y activa <b>"Compartir audio"</b>.</span>
+                </p>
+              )}
+              {captureSystem && othersSource !== DISPLAY && (
+                <p className="callout is-info">
+                  <AudioLines className="icon" size={16} aria-hidden="true" />
+                  <span>
+                    {inputs.some((d) => d.isVirtual)
+                      ? 'Envía el audio de la reunión a ese dispositivo'
+                      : 'Instala un dispositivo virtual (BlackHole en Mac, VB-Cable en Windows) y envía ahí el audio de la reunión'}
+                    {' '}(en Mac, con un "Dispositivo de salida múltiple" para seguir escuchando). Usa audífonos para no grabar dos veces a los demás.
+                  </span>
                 </p>
               )}
               <p className="callout is-warn">

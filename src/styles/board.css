@@ -1,0 +1,173 @@
+/* Kanban board */
+.board { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+
+/* Column radius = card radius (10) + column padding (8) */
+.column {
+  display: flex; flex-direction: column; min-height: 300px; padding: 8px; border-radius: 18px;
+  background: var(--surface-2); border: 1px solid transparent;
+  transition: background-color var(--dur-base) var(--ease-out), border-color var(--dur-base) var(--ease-out),
+    box-shadow var(--dur-base) var(--ease-out);
+}
+.column.is-target {
+  background: var(--accent-soft); border-color: var(--accent);
+  box-shadow: 0 0 0 4px oklch(from var(--accent) l c h / 0.12);
+}
+.column-head { display: flex; align-items: center; gap: 8px; padding: 8px 8px 12px; }
+.column-head h3 { flex: 1; }
+.column-head .status-dot { width: 9px; height: 9px; }
+.status-dot.status-todo { color: var(--muted); opacity: 0.7; }
+.status-dot.status-in_progress { color: var(--progress); }
+.status-dot.status-done { color: var(--accent); }
+
+.column.is-target .count { color: var(--accent-text); }
+
+.column-body { display: flex; flex-direction: column; gap: 8px; flex: 1; }
+.column-empty {
+  display: flex; align-items: center; justify-content: center; gap: 8px; flex: 1; min-height: 96px;
+  border: 1px dashed var(--border-strong); border-radius: 10px; color: var(--muted); font-size: 0.8125rem; opacity: 0.8;
+  animation: fade-in var(--dur-base) var(--ease-out) 150ms both;
+}
+.drop-ghost {
+  display: grid; place-items: center; min-height: 72px; border: 2px dashed var(--accent); border-radius: 10px;
+  color: var(--accent-text); font-size: 0.8125rem; font-weight: 550; background: oklch(from var(--accent) l c h / 0.06);
+}
+
+/* ---------- Task card ---------- */
+.task-card {
+  position: relative; display: flex; flex-direction: column; gap: 8px; padding: 12px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow-xs);
+  cursor: grab; -webkit-touch-callout: none;
+  transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
+}
+.task-card:hover { border-color: var(--border-strong); box-shadow: var(--shadow-sm); }
+.task-card.is-skeleton { cursor: default; box-shadow: none; }
+.task-card.is-dragging { opacity: 0.45; border-style: dashed; border-color: var(--border-strong); box-shadow: none; }
+.task-card.is-landing { visibility: hidden; }
+.task-card.is-overlay {
+  cursor: grabbing; border-color: var(--accent); box-shadow: var(--shadow-lg); transform: rotate(1.2deg) scale(1.02);
+}
+
+.task-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; }
+.task-title { font-size: 0.9375rem; font-weight: 600; line-height: 1.35; letter-spacing: -0.005em; overflow-wrap: anywhere; }
+
+.project-chip {
+  --chip-hue: 205;
+  display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-width: 0; padding: 3px 9px 3px 7px;
+  border-radius: 999px; background: var(--surface-2); font-size: 0.75rem; font-weight: 500; color: var(--text);
+}
+.project-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: oklch(0.66 0.13 var(--chip-hue)); }
+.project-chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Card controls appear on hover and focus; always visible where there is no hover (touch) */
+.task-actions { display: flex; align-items: center; margin-right: -6px; opacity: 0; transition: opacity var(--dur-fast) var(--ease-out); }
+.task-card:hover .task-actions, .task-card:focus-within .task-actions, .task-actions:has(:focus-visible),
+.task-actions:has([aria-expanded='true']) { opacity: 1; }
+@media (hover: none) { .task-actions { opacity: 1; } }
+.task-actions .icon-btn { width: 28px; height: 28px; }
+.task-actions .grip { cursor: grab; touch-action: none; }
+.grip-static { color: var(--muted); }
+
+.task-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; font-size: 0.8125rem; color: var(--muted); }
+.task-person { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.task-person-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 140px; }
+.mini-avatar {
+  flex: none; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%;
+  font-size: 0.6875rem; font-weight: 650; color: var(--accent-text); background: var(--accent-soft);
+}
+.due { display: inline-flex; align-items: center; gap: 5px; padding: 2px 7px 2px 6px; border-radius: 6px; font-variant-numeric: tabular-nums; }
+.due-overdue { color: var(--danger); background: var(--danger-soft); font-weight: 600; }
+.due-today { color: var(--warn); background: var(--warn-soft); font-weight: 600; }
+.due-done { opacity: 0.8; }
+
+/* Notes. Agent notes carry the agent's identity; people's notes stay quiet. */
+.agent-note {
+  display: flex; gap: 8px; padding: 8px 10px 8px 8px; border-radius: 8px; background: var(--agent-soft);
+  color: var(--text); font-size: 0.8125rem; line-height: 1.45;
+}
+.agent-avatar {
+  flex: none; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 7px;
+  color: oklch(1 0 0); background: var(--agent);
+}
+.agent-note-body { min-width: 0; }
+.agent-note-body strong { display: block; color: var(--agent-ink); font-size: 0.75rem; line-height: 1.3; }
+.agent-note-body p, .human-note p {
+  color: inherit; display: -webkit-box; -webkit-line-clamp: 4; line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.human-note { display: flex; gap: 8px; padding: 8px 10px; border-radius: 8px; background: var(--surface-2); font-size: 0.8125rem; line-height: 1.45; }
+.human-note .icon { margin-top: 2px; color: var(--muted); }
+
+/* ---------- "A change just arrived" ---------- */
+.task-card.is-fresh { border-color: var(--agent-ring); animation: arrive 2.6s var(--ease-out) both; }
+.task-card.is-fresh::after {
+  content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  background: linear-gradient(105deg, transparent 38%, oklch(from var(--agent) l c h / 0.28) 50%, transparent 62%) 160% 0 / 260% 100% no-repeat;
+  animation: sheen 1.1s var(--ease-out) 0.1s both;
+}
+@keyframes arrive {
+  0% { background-color: var(--agent-soft); box-shadow: 0 0 0 0 oklch(from var(--agent) l c h / 0.5), var(--shadow-md); }
+  28% { box-shadow: 0 0 0 12px oklch(from var(--agent) l c h / 0), var(--shadow-md); }
+  42% { box-shadow: 0 0 0 0 oklch(from var(--agent) l c h / 0.4), var(--shadow-md); }
+  70% { box-shadow: 0 0 0 14px oklch(from var(--agent) l c h / 0), var(--shadow-sm); }
+  100% { background-color: var(--surface); box-shadow: var(--shadow-sm); }
+}
+@keyframes sheen { to { background-position: -60% 0; } }
+
+.arrival-tag {
+  position: absolute; z-index: 2; top: -11px; left: 12px; display: inline-flex; align-items: center; gap: 5px;
+  padding: 3px 9px 3px 7px; border-radius: 999px; font-size: 0.6875rem; font-weight: 650; letter-spacing: 0.01em;
+  color: oklch(1 0 0); background: var(--agent); box-shadow: 0 2px 8px oklch(from var(--agent) l c h / 0.4);
+}
+
+/* ---------- Move menu (portal) ---------- */
+.menu {
+  position: fixed; z-index: 60; min-width: 190px; padding: 6px; border-radius: 12px;
+  background: var(--surface); border: 1px solid var(--border-strong); box-shadow: var(--shadow-lg);
+}
+.menu-label { padding: 6px 10px 4px; font-size: 0.75rem; font-weight: 600; color: var(--muted); }
+.menu-item {
+  width: 100%; justify-content: flex-start; gap: 10px; min-height: 36px; padding: 6px 10px; font-weight: 500;
+  color: var(--text); background: transparent; border-color: transparent; border-radius: 8px;
+}
+.menu-item:hover:not(:disabled), .menu-item:focus-visible { background: var(--surface-2); outline: none; }
+.menu-item-label { flex: 1; text-align: left; }
+.menu-item .icon { color: var(--accent-text); }
+
+/* ---------- Arrival toasts ---------- */
+.toasts {
+  position: fixed; z-index: 70; left: 50%; bottom: 24px; transform: translateX(-50%);
+  display: flex; flex-direction: column; align-items: center; gap: 8px; width: min(440px, calc(100vw - 24px)); pointer-events: none;
+}
+.toast {
+  pointer-events: auto; width: 100%; justify-content: flex-start; gap: 12px; padding: 10px 14px 10px 10px; min-height: 0;
+  text-align: left; font-weight: 450; font-size: 0.875rem; line-height: 1.4; color: var(--text);
+  background: var(--surface); border: 1px solid var(--agent-ring); border-radius: 14px; box-shadow: var(--shadow-lg);
+}
+.toast:hover:not(:disabled) { background: var(--surface); }
+.toast-icon {
+  flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9px;
+  color: oklch(1 0 0); background: var(--agent);
+}
+.toast-text { min-width: 0; overflow-wrap: anywhere; }
+.toast-text strong { color: var(--agent-ink); }
+
+.board-alert { justify-content: space-between; align-items: center; margin-bottom: 12px; }
+.board-alert .icon-btn { width: 28px; height: 28px; }
+
+@keyframes fade-in { from { opacity: 0; } }
+
+@media (max-width: 860px) {
+  /* One screen per column, swipe between them */
+  .board {
+    display: flex; gap: 12px; overflow-x: auto; scroll-snap-type: x mandatory; overscroll-behavior-x: contain;
+    margin-inline: -16px; padding: 4px 16px 12px; scrollbar-width: none;
+  }
+  .board > * { flex: 0 0 min(84vw, 360px); scroll-snap-align: center; }
+  .toasts { bottom: calc(88px + env(safe-area-inset-bottom)); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .task-card.is-fresh { animation: none; box-shadow: 0 0 0 3px oklch(from var(--agent) l c h / 0.28), var(--shadow-sm); background-color: var(--agent-soft); }
+  .task-card.is-fresh::after { display: none; }
+  .column-empty { animation: none; }
+}

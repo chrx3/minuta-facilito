@@ -3,6 +3,7 @@ import { useAuthenticator } from '@aws-amplify/ui-react'
 import { Bot, FolderKanban, LayoutGrid, LogOut, Mic, Sparkles, User } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { viewVariants } from './lib/motion'
+import { LEAVE_RECORDING_PROMPT, recordingState } from './lib/audio'
 import { initialOf } from './lib/format'
 import { AppNav, type NavItem } from './components/AppNav'
 import { LoginScreen } from './components/LoginScreen'
@@ -24,9 +25,46 @@ type Route =
   | { name: 'project'; projectId: string }
   | { name: 'meeting'; projectId: string; meetingId: string }
 
+// The route lives in the URL hash so the browser's back and forward buttons move between screens.
+function routeFromHash(hash: string): Route {
+  const [name, projectId, , meetingId] = hash.replace(/^#\/?/, '').split('/')
+  if (name === 'projects' && projectId && meetingId) return { name: 'meeting', projectId, meetingId }
+  if (name === 'projects' && projectId) return { name: 'project', projectId }
+  if (name === 'projects' || name === 'agents' || name === 'chat' || name === 'record') return { name }
+  return { name: 'board' }
+}
+
+function hashOf(route: Route) {
+  if (route.name === 'project') return `#/projects/${route.projectId}`
+  if (route.name === 'meeting') return `#/projects/${route.projectId}/meetings/${route.meetingId}`
+  return `#/${route.name}`
+}
+
 export default function App() {
   const { authStatus, user, signOut } = useAuthenticator((ctx) => [ctx.authStatus, ctx.user])
-  const [route, setRoute] = useState<Route>({ name: 'board' })
+  const [route, setRouteState] = useState<Route>(() => routeFromHash(window.location.hash))
+  const setRoute = (next: Route) => {
+    if (recordingState.active && !window.confirm(LEAVE_RECORDING_PROMPT)) return
+    window.location.hash = hashOf(next)
+  }
+
+  const routeRef = useRef(route)
+  useEffect(() => {
+    routeRef.current = route
+  }, [route])
+
+  useEffect(() => {
+    const onHashChange = () => {
+      // Back or forward while recording: stay unless the user accepts cutting the recording off.
+      if (recordingState.active && !window.confirm(LEAVE_RECORDING_PROMPT)) {
+        window.history.pushState(null, '', hashOf(routeRef.current))
+        return
+      }
+      setRouteState(routeFromHash(window.location.hash))
+    }
+    window.addEventListener('hashchange', onHashChange)
+    return () => window.removeEventListener('hashchange', onHashChange)
+  }, [])
   const mainRef = useRef<HTMLElement>(null)
 
   const viewKey = [route.name, 'projectId' in route && route.projectId, 'meetingId' in route && route.meetingId].filter(Boolean).join(':')

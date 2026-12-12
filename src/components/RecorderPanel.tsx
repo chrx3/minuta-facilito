@@ -19,6 +19,7 @@ import {
   type Chunk,
   type SystemSource,
   type Track,
+  recordingState,
 } from '../lib/audio'
 import { LiveTranscript } from './LiveTranscript'
 import { liveTurns, useLiveSegments, type SentBlock } from './useLiveSegments'
@@ -66,6 +67,17 @@ export function RecorderPanel({ projectId, onCreated }: { projectId: string; onC
   }, [elapsed, phase])
 
   useEffect(() => () => void recorder.current?.stop(), [])
+
+  useEffect(() => {
+    if (phase !== 'recording') return
+    recordingState.active = true
+    const onBeforeUnload = (event: BeforeUnloadEvent) => event.preventDefault()
+    window.addEventListener('beforeunload', onBeforeUnload)
+    return () => {
+      recordingState.active = false
+      window.removeEventListener('beforeunload', onBeforeUnload)
+    }
+  }, [phase])
 
   const elapsedRef = useRef(0)
   useEffect(() => {

@@ -88,6 +88,8 @@ Instrucciones:
   Dentro de "Ellos", separa a las personas por el contexto (quién nombra a quién, quién responde, quién se presenta)
   y etiquétalas "Persona 1", "Persona 2"... En speakers incluye cada etiqueta usada con su nombre probable o null.
   Ejemplo: si alguien dice "Juan, ¿cómo vas?" y luego otra frase responde "Hola Ana…", quien pregunta es Ana y quien responde es Juan.
+  Usa todos los nombres que aparezcan en la reunión, también en saludos y agradecimientos ("Gracias, Marcos"), para
+  ponerle nombre a cada persona; deja una etiqueta sin nombre solo si nadie la nombra.
 - Ordena la transcripción como un diálogo coherente, un turno por cambio de hablante. Corrige errores evidentes de
   transcripción sin inventar contenido.
 - Si un fragmento no tiene relación con la conversación (parece una alucinación del transcriptor), omítelo.

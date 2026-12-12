@@ -1,0 +1,74 @@
+name: Desktop app
+
+on:
+  push:
+    paths:
+      - "desktop/**"
+      - ".github/workflows/desktop.yml"
+  pull_request:
+    paths:
+      - "desktop/**"
+      - ".github/workflows/desktop.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: desktop
+
+env:
+  CARGO_TERM_COLOR: always
+  # Optional: the backend config (minuta-facilito.json, generated with `import-config`) to ship
+  # next to the executable. Ids and URLs only, but kept out of the repository.
+  MINUTA_FACILITO_CONFIG_JSON: ${{ secrets.MINUTA_FACILITO_CONFIG_JSON }}
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      # rustup installs the toolchain pinned in desktop/rust-toolchain.toml on first use.
+      - run: rustup show
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+      - run: cargo build --release
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/release/minuta-facilito.exe dist/
+          if ($env:MINUTA_FACILITO_CONFIG_JSON) { Set-Content -Path dist/minuta-facilito.json -Value $env:MINUTA_FACILITO_CONFIG_JSON -NoNewline }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: minuta-facilito-windows-x64
+          path: desktop/dist/
+          if-no-files-found: error
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup show
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+      - run: cargo test
+      - name: Bundle
+        run: |
+          if [ -n "$MINUTA_FACILITO_CONFIG_JSON" ]; then printf '%s' "$MINUTA_FACILITO_CONFIG_JSON" > minuta-facilito.json; fi
+          ./scripts/macos-bundle.sh
+          ditto -c -k --keepParent "dist/Minuta Facilito.app" "dist/Minuta-Facilito-macOS.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: minuta-facilito-macos-arm64
+          path: desktop/dist/Minuta-Facilito-macOS.zip
+          if-no-files-found: error

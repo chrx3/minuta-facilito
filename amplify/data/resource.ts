@@ -41,6 +41,8 @@ const schema = a.schema({
       dueDate: a.date(),
       source: a.enum(['MEETING', 'USER', 'AGENT']),
       lastNote: a.string(),
+      // Explicit so the pipeline (IAM) can create tasks on behalf of the meeting owner.
+      owner: a.string(),
       activity: a.hasMany('Activity', 'taskId'),
     })
     .authorization((allow) => [allow.owner()]),
@@ -53,6 +55,7 @@ const schema = a.schema({
       actorName: a.string(),
       action: a.string().required(),
       note: a.string(),
+      owner: a.string(),
     })
     .authorization((allow) => [allow.owner()]),
 

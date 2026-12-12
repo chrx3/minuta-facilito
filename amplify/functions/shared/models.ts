@@ -1,6 +1,9 @@
 // Bedrock models verified as invocable in this project (us-east-2).
 export const TRANSCRIBE_MODEL_ID = 'mistral.voxtral-small-24b-2507';
-export const SUMMARY_MODEL_ID = 'us.anthropic.claude-sonnet-4-6';
+// Chosen after comparing Nova 2 Lite, Nova Pro, Qwen3 235B, Mistral Large 3 and gpt-oss-120b on the same meeting:
+// gpt-oss-120b separated speakers, extracted every task and resolved relative dates correctly.
+// (Anthropic models on this account need the Bedrock use case form first.)
+export const SUMMARY_MODEL_ID = 'openai.gpt-oss-120b-1:0';
 
 // Recorder contract: the browser uploads 30-second WAV chunks named `{index}-{track}.wav`.
 export const CHUNK_SECONDS = 30;

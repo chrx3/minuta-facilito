@@ -20,18 +20,21 @@ type Result = { ok: boolean; error?: string };
 
 export const handler: AppSyncResolverHandler<Args, Result> = async (event) => {
   const { meetingId, identityId } = event.arguments;
-  const caller = event.identity as { sub?: string } | null;
-  if (!caller?.sub) return { ok: false, error: 'No autenticado' };
+  const caller = event.identity as { sub?: string; username?: string } | null;
+  if (!caller?.sub || !caller.username) return { ok: false, error: 'No autenticado' };
+  // Owner-based auth stores "<sub>::<username>" in DynamoDB, but the data client returns only "<sub>".
+  const storedOwner = `${caller.sub}::${caller.username}`;
   if (!/^[\w-]+:[\w-]+$/.test(identityId)) return { ok: false, error: 'identityId inválido' };
 
-  const { data: meeting } = await client.models.Meeting.get({ id: meetingId });
-  // Owner-based auth stores the owner as "<sub>::<username>".
-  if (!meeting || !meeting.owner?.startsWith(`${caller.sub}::`)) return { ok: false, error: 'Reunión no encontrada' };
+  const { data: meeting, errors } = await client.models.Meeting.get({ id: meetingId });
+  if (errors) console.error('Meeting.get failed', JSON.stringify(errors));
+  const ownedByCaller = meeting?.owner === caller.sub || meeting?.owner === storedOwner;
+  if (!meeting || !ownedByCaller) return { ok: false, error: 'Reunión no encontrada' };
   if (meeting.status !== 'RECORDING') return { ok: false, error: 'La reunión ya fue procesada' };
 
   const today = new Date().toISOString().slice(0, 10);
   const { data: todays } = await client.models.Meeting.list({
-    filter: { owner: { eq: meeting.owner }, createdAt: { beginsWith: today }, status: { ne: 'RECORDING' } },
+    filter: { owner: { beginsWith: `${caller.sub}::` }, createdAt: { beginsWith: today }, status: { ne: 'RECORDING' } },
   });
   if (todays.length >= MAX_MEETINGS_PER_DAY) {
     return { ok: false, error: `Llegaste al límite de ${MAX_MEETINGS_PER_DAY} reuniones procesadas por día` };
@@ -52,7 +55,7 @@ export const handler: AppSyncResolverHandler<Args, Result> = async (event) => {
       stateMachineArn: process.env.PIPELINE_ARN!,
       input: JSON.stringify({
         meetingId,
-        owner: meeting.owner,
+        owner: storedOwner,
         meetingDate: (meeting.startedAt ?? meeting.createdAt).slice(0, 10),
         chunks,
       }),

@@ -40,17 +40,14 @@ transcribeFn.addToRolePolicy(
     resources: [`arn:aws:bedrock:${region}::foundation-model/${TRANSCRIBE_MODEL_ID}`],
   }),
 );
-// The "us." inference profile may route to any US Region, so every destination model ARN is needed.
-const claudeModel = SUMMARY_MODEL_ID.replace(/^us\./, '');
-summarizeFn.addToRolePolicy(
-  new iam.PolicyStatement({
-    actions: ['bedrock:InvokeModel'],
-    resources: [
+// A "us." inference profile may route to any US Region, so its model ARN is granted in every Region it may reach.
+const summaryResources = SUMMARY_MODEL_ID.startsWith('us.')
+  ? [
       `arn:aws:bedrock:${region}:${account}:inference-profile/${SUMMARY_MODEL_ID}`,
-      ...['us-east-1', 'us-east-2', 'us-west-2'].map((r) => `arn:aws:bedrock:${r}::foundation-model/${claudeModel}`),
-    ],
-  }),
-);
+      `arn:aws:bedrock:*::foundation-model/${SUMMARY_MODEL_ID.replace(/^us\./, '')}`,
+    ]
+  : [`arn:aws:bedrock:${region}::foundation-model/${SUMMARY_MODEL_ID}`];
+summarizeFn.addToRolePolicy(new iam.PolicyStatement({ actions: ['bedrock:InvokeModel'], resources: summaryResources }));
 
 // --- S3 access to the audio chunks ---
 bucket.grantRead(transcribeFn, 'meetings/*');

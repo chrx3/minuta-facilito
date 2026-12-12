@@ -25,13 +25,27 @@ type Minuta = {
 };
 
 const TOOL_NAME = 'guardar_minuta';
+// Field order matters: models fill tasks and decisions more reliably when they come before the long transcript.
 const MINUTA_SCHEMA = {
   type: 'object',
-  required: ['title', 'summary', 'decisions', 'speakers', 'transcript', 'tasks'],
+  required: ['title', 'summary', 'decisions', 'tasks', 'speakers', 'transcript'],
   properties: {
     title: { type: 'string', description: 'Título breve de la reunión (máx. 8 palabras)' },
     summary: { type: 'string', description: 'Resumen de 3 a 6 frases' },
     decisions: { type: 'array', items: { type: 'string' }, description: 'Decisiones tomadas' },
+    tasks: {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: ['title', 'assignee', 'dueDate'],
+        properties: {
+          title: { type: 'string', description: 'Acción concreta, empieza con un verbo' },
+          details: { type: 'string' },
+          assignee: { type: ['string', 'null'], description: '"Yo" si la asumió quien graba, o el nombre de la persona' },
+          dueDate: { type: ['string', 'null'], description: 'Fecha límite YYYY-MM-DD si se mencionó' },
+        },
+      },
+    },
     speakers: {
       type: 'array',
       items: {
@@ -47,19 +61,6 @@ const MINUTA_SCHEMA = {
         type: 'object',
         required: ['time', 'speaker', 'text'],
         properties: { time: { type: 'string' }, speaker: { type: 'string' }, text: { type: 'string' } },
-      },
-    },
-    tasks: {
-      type: 'array',
-      items: {
-        type: 'object',
-        required: ['title'],
-        properties: {
-          title: { type: 'string', description: 'Acción concreta, empieza con un verbo' },
-          details: { type: 'string' },
-          assignee: { type: ['string', 'null'], description: '"Yo" si la asumió quien graba, o el nombre de la persona' },
-          dueDate: { type: ['string', 'null'], description: 'Fecha límite YYYY-MM-DD si se mencionó' },
-        },
       },
     },
   },
@@ -82,11 +83,17 @@ Recibes una transcripción automática por tramos de ${CHUNK_SECONDS} segundos y
 - "Yo": el micrófono de quien grabó la reunión.
 - "Ellos": el audio de los demás participantes, mezclado.
 Instrucciones:
-- Dentro de "Ellos", separa a las personas usando el contexto (cuando alguien es nombrado, responde o se presenta).
-  Etiqueta como "Persona 1", "Persona 2"... y en speakers indica el nombre probable si se deduce, o null.
-- Ordena la transcripción como un diálogo coherente. Corrige errores evidentes de transcripción sin inventar contenido.
-- Si un fragmento parece una alucinación sin relación con la conversación, omítelo.
-- Extrae solo tareas concretas acordadas o asumidas en la reunión. Convierte fechas relativas en fechas absolutas.
+- Hablantes: las líneas "Yo:" son siempre de "Yo". Las líneas "Ellos:" NUNCA son de "Yo": pertenecen a otras personas.
+  Dentro de "Ellos", separa a las personas por el contexto (quién nombra a quién, quién responde, quién se presenta)
+  y etiquétalas "Persona 1", "Persona 2"... En speakers incluye cada etiqueta usada con su nombre probable o null.
+  Ejemplo: si alguien dice "Juan, ¿cómo vas?" y luego otra frase responde "Hola Ana…", quien pregunta es Ana y quien responde es Juan.
+- Ordena la transcripción como un diálogo coherente, un turno por cambio de hablante. Corrige errores evidentes de
+  transcripción sin inventar contenido.
+- Si un fragmento no tiene relación con la conversación (parece una alucinación del transcriptor), omítelo.
+- Tareas: cada compromiso concreto es una tarea, aunque sea informal ("lo dejo listo el miércoles", "puedo revisarlo
+  mañana", "yo preparo el informe"). El responsable es quien se comprometió (su nombre probable, o "Yo").
+  Convierte fechas relativas en fechas absolutas YYYY-MM-DD usando la fecha de la reunión.
+- Decisiones: acuerdos del grupo ("decidimos…", "quedamos en…"), no tareas individuales.
 - No inventes decisiones, tareas ni responsables que no estén en la transcripción.`;
 
 export const handler = async (input: Input) => {
@@ -110,6 +117,12 @@ export const handler = async (input: Input) => {
   const { data: meeting } = await client.models.Meeting.get({ id: meetingId });
   if (!meeting) throw new Error(`Meeting ${meetingId} not found`);
 
+  const weekday = new Date(`${meetingDate}T12:00:00Z`).toLocaleDateString('es', { weekday: 'long', timeZone: 'UTC' });
+  const hasMic = segments.some((s) => s.track === 'mic' && s.text);
+  const trackNote = hasMic
+    ? ''
+    : '\nEsta reunión no tiene pista "Yo" (es un archivo subido o solo audio del sistema): no uses "Yo" como hablante ni como responsable.';
+
   const response = await bedrock.send(
     new ConverseCommand({
       modelId: SUMMARY_MODEL_ID,
@@ -117,10 +130,11 @@ export const handler = async (input: Input) => {
       messages: [
         {
           role: 'user',
-          content: [{ text: `Fecha de la reunión: ${meetingDate}\n\nTranscripción:\n${raw}` }],
+          content: [{ text: `Fecha de la reunión: ${weekday} ${meetingDate}${trackNote}\n\nTranscripción:\n${raw}` }],
         },
       ],
-      inferenceConfig: { maxTokens: 8000, temperature: 0.2 },
+      inferenceConfig: { maxTokens: 8000, temperature: 0 },
+      additionalModelRequestFields: { reasoning_effort: 'high' },
       toolConfig: {
         tools: [
           {
@@ -138,6 +152,7 @@ export const handler = async (input: Input) => {
   const toolUse = response.output?.message?.content?.find((c) => c.toolUse)?.toolUse;
   if (!toolUse) throw new Error('The model did not return a minuta');
   const minuta = toolUse.input as unknown as Minuta;
+  console.log('Minuta generated', { meetingId, tasks: minuta.tasks?.length ?? 0, decisions: minuta.decisions?.length ?? 0 });
 
   await client.models.Meeting.update({
     id: meetingId,
@@ -148,8 +163,8 @@ export const handler = async (input: Input) => {
     transcript: JSON.stringify({ speakers: minuta.speakers, turns: minuta.transcript }),
   });
 
-  for (const task of minuta.tasks) {
-    const { data: created } = await client.models.Task.create({
+  for (const task of minuta.tasks ?? []) {
+    const { data: created, errors } = await client.models.Task.create({
       owner,
       projectId: meeting.projectId,
       meetingId,
@@ -160,6 +175,7 @@ export const handler = async (input: Input) => {
       status: 'TODO',
       source: 'MEETING',
     });
+    if (errors) console.error('Task.create failed', JSON.stringify(errors));
     if (created) {
       await client.models.Activity.create({
         owner,
@@ -170,5 +186,5 @@ export const handler = async (input: Input) => {
       });
     }
   }
-  return { ok: true, tasks: minuta.tasks.length };
+  return { ok: true, tasks: minuta.tasks?.length ?? 0 };
 };

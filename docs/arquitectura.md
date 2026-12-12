@@ -4,8 +4,9 @@ Este documento describe cómo viaja una reunión desde el micrófono hasta el ta
 
 Estado de las piezas:
 
-- **Implementado:** grabación en el navegador, subida a S3, mutación `processMeeting`, pipeline de Step Functions (transcripción en paralelo + minuta), datos en AppSync/DynamoDB, tablero en tiempo real y servidor MCP (Lambda `mcp-server` detrás de una API Gateway HTTP API, con tokens personales emitidos por `issue-api-token`).
-- **En construcción:** solo el chat con el agente dentro de la web, que reutilizará las mismas herramientas MCP. Hoy no existe en la app: el agente se conecta desde su propio cliente (Claude Code, Cursor, VS Code…).
+- **Implementado:** grabación en el navegador (segmentación de audio por turnos de voz), subida a S3, mutación `processMeeting`, pipeline de Step Functions (transcripción en paralelo + minuta), datos en AppSync/DynamoDB, tablero en tiempo real con arrastre entre columnas, servidor MCP (Lambda `mcp-server` detrás de una API Gateway HTTP API, con tokens personales emitidos por `issue-api-token`) y **Asistente dentro de la web** (vista «Asistente»: mutación `sendChatMessage` → Lambda `chat-send` → Lambda `chat-agent` con Bedrock, reutilizando las mismas 9 herramientas del MCP desde `shared/agent-tools.ts`).
+
+La interfaz web usa React + Vite con `motion` (animaciones y transiciones de vista), `@dnd-kit` para arrastrar tarjetas entre columnas (mouse, tacto y teclado), íconos `lucide-react` y tokens de diseño OKLCH en `src/styles/*.css` (modo oscuro según `prefers-color-scheme`, respeto a «reducir movimiento»). El botón fijo «Grabar reunión» de la barra superior abre la vista de grabar (`RecordView`) con selector o creación de proyecto.
 
 ## Diagrama de secuencia del pipeline
 
@@ -26,9 +27,10 @@ sequenceDiagram
 
     U->>NAV: Inicia la grabación (Yo y, si aplica, Ellos)
     NAV->>AS: Crea Meeting en estado RECORDING
-    loop Cada 30 segundos, y solo si hay voz
+    loop Mientras se graba, por turnos de voz
+        NAV->>NAV: SpeechSegmenter corta por energía<br/>(tras ~0,4 s de silencio) y TurnMerger junta<br/>la misma pista en bloques de hasta 30 s;<br/>el bloque se cierra cuando habla la otra pista
         NAV->>NAV: Codifica WAV 16 kHz mono<br/>(descarta silencio por RMS)
-        NAV->>S3: uploadData meetings/{identityId}/{meetingId}/{n}-{mic|sys}.wav
+        NAV->>S3: uploadData meetings/{identityId}/{meetingId}/{startMs}-{mic|sys}.wav
     end
     U->>NAV: Termina la reunión
     NAV->>NAV: Espera a que terminen las subidas en curso
@@ -36,16 +38,16 @@ sequenceDiagram
     NAV->>AS: mutations.processMeeting(meetingId, identityId)
     AS->>START: Invoca el resolver de la mutación
     START->>AS: Lee la reunión y verifica dueño y estado
-    Note over START: Límites: 10 reuniones procesadas/día<br/>y máx. 240 tramos (60 min x 2 pistas)
+    Note over START: Límites: 10 reuniones procesadas/día<br/>y máx. 800 bloques por reunión<br/>(60 min; la grabadora se detiene sola)
     START->>S3: Lista meetings/{identityId}/{meetingId}/
     START->>AS: Marca Meeting como PROCESSING
     START->>SFN: StartExecution(meetingId, owner, meetingDate, chunks)
     SFN->>TRANS: Map: invoca transcribe-chunk por cada tramo<br/>(maxConcurrency 8, reintentos x3)
-    loop Por cada tramo
+    loop Por cada bloque
         TRANS->>S3: GetObject del WAV
         TRANS->>BED1: InvokeModel con audio en base64<br/>(prompt: transcribe literal, solo el texto)
-        BED1-->>TRANS: Texto del tramo (o [silencio] -> vacío)
-        TRANS-->>SFN: Segment { index, track, text }
+        BED1-->>TRANS: Texto del bloque (o [silencio] -> vacío)
+        TRANS-->>SFN: Segment { startMs, track, text }
     end
     SFN->>SUM: Invoca summarize-meeting con los segmentos<br/>(reintentos x2)
     SUM->>BED2: Converse con la transcripción ordenada<br/>+ herramienta forzada guardar_minuta
@@ -59,14 +61,56 @@ sequenceDiagram
 
 Pasos clave, con referencia al código:
 
-1. **Grabación (`src/lib/audio.ts`, `RecorderPanel.tsx`).** El navegador captura dos flujos independientes: el micrófono («Yo», `mic`) y el audio del sistema obtenido con `getDisplayMedia` («Ellos», `sys`). Cada flujo se acumula con un `AudioWorklet` y se vuelca cada 30 segundos como WAV PCM de 16 kHz mono, codificado a mano. Si el RMS del tramo está bajo el umbral de silencio (0,004) o el tramo dura menos de 1 segundo, **no se sube**: no pagas transcripción por aire.
-2. **Subida mientras grabas.** Cada tramo se sube a S3 con `uploadData` a `meetings/{identityId}/{meetingId}/{índice}-{mic|sys}.wav` (índice con padding de 4 dígitos). Al terminar, la UI espera a que concluyan las subidas en curso antes de disparar el proceso.
-3. **Arranque (`start-processing/handler.ts`).** La mutación `processMeeting` llega a esta Lambda, que valida: llamante autenticado (`sub` de Cognito), formato de `identityId`, que la reunión sea del llamante (el `owner` de Amplify empieza con su `sub`), estado `RECORDING`, límite de 10 reuniones procesadas por día y máximo de 240 tramos. Después lista el prefijo en S3, marca la reunión `PROCESSING` y arranca la máquina de estados con la lista de objetos.
-4. **Transcripción (`transcribe-chunk/handler.ts`).** Step Functions recorre la lista con un estado `Map` de concurrencia máxima 8 y llama a esta Lambda por tramo, con hasta 3 reintentos y backoff exponencial. Cada invocación descarga un WAV, lo manda en base64 a Voxtral con un prompt estricto («transcribe literalmente, sin comentarios; si no hay voz, responde exactamente `[silencio]`»), y devuelve `{ index, track, text }`.
-5. **Minuta (`summarize-meeting/handler.ts`).** La Lambda ordena los segmentos por índice y pista, los formatea como `[mm:ss] Yo/Ellos: texto` y los envía a gpt-oss-120b (`openai.gpt-oss-120b-1:0`, on-demand en `us-east-2`, sin perfil de inferencia `us.`) vía Converse, con temperatura 0 (`inferenceConfig.maxTokens: 8000, temperature: 0`) y `reasoning_effort: 'high'` en `additionalModelRequestFields`. Al mensaje le suma la fecha de la reunión con su día de la semana junto a la fecha (p. ej. `sábado 2026-12-12`, calculado al mediodía UTC para no correrse de día por zona horaria) y, cuando ningún segmento de micrófono trae texto, una nota explícita de que la reunión no tiene pista «Yo» y de que no use «Yo» como hablante ni como responsable. Fuerza la herramienta `guardar_minuta` con un esquema JSON (título, resumen de 3 a 6 frases, decisiones, **tareas antes que la transcripción**, hablantes con nombre probable, turnos de transcripción limpia y tareas con título, responsable y fecha `YYYY-MM-DD`). Guarda el resultado en la reunión y crea cada tarea como `TODO` con `source = MEETING`, registrando una `Activity` de sistema por tarea. Tanto en `Task.create` como en `Activity.create` el `owner` se pasa explícito —el que `start-processing` propaga por Step Functions hasta esta Lambda— para que el pipeline cree las tareas y su actividad a nombre del dueño de la reunión.
-6. **Tiempo real.** `MeetingView` y `BoardView` usan `observeQuery` de AppSync: en cuanto DynamoDB cambia, la minuta aparece y las tareas entran al tablero sin recargar.
+1. **Grabación y segmentación por turnos (`src/lib/audio.ts`, `RecorderPanel.tsx`).** El navegador captura dos flujos independientes con un `AudioWorklet`: el micrófono («Yo», `mic`) y «Ellos» (`sys`), que puede venir de compartir pestaña/pantalla con audio (`getDisplayMedia`, Chrome/Edge) o de una **entrada de audio elegida** por la persona — típicamente un dispositivo virtual como BlackHole (Mac) o VB-Cable (Windows) al que se envía el audio de la reunión; la UI lista las entradas y marca las virtuales. Cada flujo pasa por un `SpeechSegmenter` que trabaja con frames de 30 ms: detecta habla por energía (RMS > 0,01), conserva ~0,25 s de pre-roll, corta tras 0,4 s de silencio (si el segmento ya dura ≥ 2 s), descarta lo que tenga menos de 0,4 s de habla real y corta a los 30 s como máximo. Después, un `TurnMerger` junta intervenciones seguidas de la misma pista (con 0,3 s de relleno entre ellas) en bloques de hasta 30 s, y **cierra el bloque de una pista en cuanto habla la otra**. El resultado se codifica a mano como WAV PCM de 16 kHz mono. Si el RMS del bloque está bajo el umbral de silencio (0,004), **no se sube**: no pagas transcripción por aire. Un archivo subido sigue el mismo camino (`fileToChunks` decodifica, segmenta y fusiona como pista `sys`, y rechaza archivos de más de 60 minutos).
+2. **Subida mientras grabas.** Cada bloque se sube a S3 con `uploadData` a `meetings/{identityId}/{meetingId}/{startMs}-{mic|sys}.wav` (`startMs` con padding de 9 dígitos; es el desplazamiento del bloque en la grabación). Al terminar, la UI espera a que concluyan las subidas en curso antes de disparar el proceso. La grabadora se detiene sola a los 60 minutos (`MAX_MINUTES`).
+3. **Arranque (`start-processing/handler.ts`).** La mutación `processMeeting` llega a esta Lambda, que valida: llamante autenticado (`sub` de Cognito), formato de `identityId`, que la reunión sea del llamante (el `owner` de Amplify empieza con su `sub`), estado `RECORDING`, límite de 10 reuniones procesadas por día y máximo de 800 bloques (`MAX_CHUNKS_PER_MEETING`, en `shared/models.ts`). Después lista el prefijo en S3 (solo claves `{startMs}-{mic|sys}.wav`), marca la reunión `PROCESSING` y arranca la máquina de estados con la lista de objetos.
+4. **Transcripción (`transcribe-chunk/handler.ts`).** Step Functions recorre la lista con un estado `Map` de concurrencia máxima 8 y llama a esta Lambda por bloque, con hasta 3 reintentos y backoff exponencial. Cada invocación descarga un WAV, lo manda en base64 a Voxtral con un prompt estricto («transcribe literalmente, sin comentarios; si no hay voz, responde exactamente `[silencio]`»), lee el `startMs` y la pista del nombre del archivo, y devuelve `{ startMs, track, text }` (vacío si el modelo respondió `[silencio]`).
+5. **Minuta (`summarize-meeting/handler.ts`).** La Lambda ordena los segmentos por `startMs` —así se reconstruye el orden real Yo/Ellos— (desempate por pista), los formatea como `[mm:ss] Yo/Ellos: texto` y los envía a gpt-oss-120b (`openai.gpt-oss-120b-1:0`, on-demand en `us-east-2`, sin perfil de inferencia `us.`) vía Converse, con temperatura 0 (`inferenceConfig.maxTokens: 8000, temperature: 0`) y `reasoning_effort: 'high'` en `additionalModelRequestFields`. Al mensaje le suma la fecha de la reunión con su día de la semana junto a la fecha (p. ej. `sábado 2026-12-12`, calculado al mediodía UTC para no correrse de día por zona horaria) y, cuando ningún segmento de micrófono trae texto, una nota explícita de que la reunión no tiene pista «Yo» y de que no use «Yo» como hablante ni como responsable. Fuerza la herramienta `guardar_minuta` con un esquema JSON (título, resumen de 3 a 6 frases, decisiones, **tareas antes que la transcripción**, hablantes con nombre probable, turnos de transcripción limpia y tareas con título, responsable y fecha `YYYY-MM-DD`). Guarda el resultado en la reunión y crea cada tarea como `TODO` con `source = MEETING`, registrando una `Activity` de sistema por tarea. Tanto en `Task.create` como en `Activity.create` el `owner` se pasa explícito —el que `start-processing` propaga por Step Functions hasta esta Lambda— para que el pipeline cree las tareas y su actividad a nombre del dueño de la reunión.
+6. **Tiempo real.** `MeetingView` y `BoardView` usan `observeQuery` de AppSync: en cuanto DynamoDB cambia, la minuta aparece y las tareas entran al tablero sin recargar. `ChatView` hace lo mismo con `ChatMessage`: la respuesta del Asistente y sus pasos aparecen en vivo. Cuando un cambio llega desde fuera de la pestaña (pipeline, MCP o Asistente), `BoardView` lo marca como «llegada»: la tarjeta pulsa en violeta (`--agent` en `src/styles/tokens.css`), muestra un aviso y un toast breve.
 
 Errores: tanto el `Map` de transcripción como el resumen tienen `addCatch` hacia una invocación de `summarize-meeting` en modo `error`, que marca la reunión `ERROR` con el mensaje «No pudimos procesar la reunión. Intenta grabarla de nuevo.». La máquina de estados tiene timeout de 15 minutos y logs en CloudWatch (nivel ERROR, retención de 1 mes).
+
+## Diagrama de secuencia del Asistente (chat)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as Persona usuaria
+    participant CHAT as Vista Asistente<br/>(ChatView)
+    participant AS as AWS AppSync<br/>(Amplify Data)
+    participant SEND as Lambda chat-send
+    participant AGENT as Lambda chat-agent
+    participant BED as Amazon Bedrock<br/>gpt-oss-120b (Converse)
+    participant DDB as Amazon DynamoDB
+
+    U->>CHAT: Escribe una pregunta<br/>(o toca una sugerencia)
+    CHAT->>AS: mutations.sendChatMessage<br/>(conversationId, text, timeZone)
+    AS->>SEND: Invoca el resolver de la mutación
+    Note over SEND: Valida sesión, conversación<br/>y texto (1-2000 caracteres);<br/>límite: 60 mensajes/día por usuario
+    SEND->>DDB: Crea ChatMessage USER (DONE)<br/>y ChatMessage ASSISTANT (PENDING, steps=[])
+    SEND->>AGENT: Invoke async (Event)<br/>AppSync corta a los 30 s
+    SEND-->>CHAT: ok (sin esperar la respuesta)
+    loop Hasta 8 rondas de herramientas
+        AGENT->>BED: Converse con las 9 herramientas<br/>(system: español, datos reales,<br/>sin inventar; historial: últimos 20 DONE)
+        alt El modelo pide herramientas
+            BED-->>AGENT: toolUse (listar_*, ver_*, buscar_*,<br/>crear_*, actualizar_*, comentar_*)
+            AGENT->>DDB: Agrega el paso a ChatMessage.steps<br/>(la UI lo muestra en vivo)
+            AGENT->>AS: Ejecuta la herramienta vía AppSync<br/>(principal = tu sesión, firma «Asistente»)
+            AS-->>AGENT: Resultado (JSON)
+        else Respuesta final
+            BED-->>AGENT: Texto de respuesta
+        end
+    end
+    AGENT->>DDB: Marca ASSISTANT como DONE<br/>(content + steps) o ERROR si falla
+    AS-->>CHAT: Suscripción ChatMessage<br/>(pasos y respuesta en vivo)
+    CHAT-->>U: Muestra pasos y respuesta<br/>(el tablero refleja cualquier<br/>tarea que el Asistente haya movido)
+```
+
+Pasos clave del chat, con referencia al código:
+
+1. **Recepción (`chat-send/handler.ts`).** La mutación `sendChatMessage(conversationId, text, timeZone)` exige usuario autenticado (`sub` + `username` de Cognito; el `ownerKey` es `<sub>::<username>`). Valida el formato de `conversationId` (`/^[\w-]{8,64}$/`) y el texto (1–2000 caracteres tras recortar espacios), cuenta tus mensajes `USER` de hoy y rechaza con error si llegaste a 60 (`MAX_CHAT_MESSAGES_PER_DAY` en `shared/models.ts`). Si pasa, guarda tu mensaje (`role = USER`, `status = DONE`) y crea la respuesta como `ChatMessage` `ASSISTANT` en `PENDING` con `steps = []`. Recién entonces invoca a `chat-agent` con invocación asíncrona (`InvocationType: 'Event'`) y responde `ok` al instante: un turno del agente con varias herramientas puede superar el límite de **30 s** de los resolvers de AppSync, así que la respuesta llega al cliente por suscripción, no por la mutación.
+2. **Turno del agente (`chat-agent/handler.ts`).** Carga el historial de la conversación (mensajes `DONE` con contenido, últimos 20, alternando roles para Converse) y llama a gpt-oss-120b (`SUMMARY_MODEL_ID`, el mismo modelo de la minuta) vía Converse con temperatura 0,2, `maxTokens: 4000` y `reasoning_effort: 'medium'`. El prompt de sistema pide responder en español, breve y directo, sin tablas ni encabezados, usar herramientas con datos reales y no inventar reuniones, tareas, personas ni fechas (convierte fechas relativas según la zona horaria que envía la web). El bucle corre hasta **8 rondas** (`MAX_TOOL_ROUNDS`): en cada pedido de herramienta agrega una etiqueta legible («Revisando tus tareas», «Buscando «…» en tus reuniones», «Actualizando una tarea»…) a `steps` y actualiza el mensaje `PENDING` **antes** de ejecutarla, de modo que `ChatView` la muestra en vivo con spinner; luego ejecuta la herramienta vía AppSync y devuelve el resultado JSON al modelo como bloque `toolResult`. Al terminar, marca el mensaje `DONE` con el contenido y el detalle de pasos; ante cualquier fallo lo marca `ERROR` («No pude responder esta vez…») conservando los pasos ya dados.
+3. **Mismas herramientas que el MCP.** `chat-agent` importa `TOOLS` y `callTool` de `shared/agent-tools.ts`, exactamente lo mismo que usa `mcp-server`. La única diferencia es el principal: en el MCP sale del token personal (`ownerKey` del dueño y `agentName` = etiqueta del token); en el chat sale de la sesión (`ownerKey` del llamante y `agentName = 'Asistente'`). Por eso una nota que el Asistente deja en una tarea queda firmada «Asistente» y se ve en el tablero igual que la de un agente MCP.
 
 ## Modelo de datos
 
@@ -76,26 +120,34 @@ Definido en `amplify/data/resource.ts`, todo con autorización por dueño (`allo
 |---|---|---|
 | `Project` | `name`, `description` | Contiene reuniones y tareas (`hasMany`) |
 | `Meeting` | `projectId`, `title`, `status` (RECORDING / PROCESSING / DONE / ERROR), `startedAt`, `durationSec`, `summary`, `decisions[]`, `transcript` (JSON) | La transcripción se guarda como JSON con `speakers` y `turns` |
-| `Task` | `projectId`, `meetingId`, `title`, `details`, `status` (TODO / IN_PROGRESS / DONE), `assignee`, `dueDate`, `source` (MEETING / USER / AGENT), `lastNote`, `lastNoteBy` | `source = AGENT` marca las tareas creadas por el MCP; `lastNote` es la última nota visible en la tarjeta y `lastNoteBy` el nombre del agente que la escribió (vacío en notas de personas) |
-| `Activity` | `taskId`, `actorType` (USER / AGENT / SYSTEM), `actorName`, `action`, `note` | Historial de cada tarea; las acciones del MCP quedan como `AGENT` con el nombre del token |
+| `Task` | `projectId`, `meetingId`, `title`, `details`, `status` (TODO / IN_PROGRESS / DONE), `assignee`, `dueDate`, `source` (MEETING / USER / AGENT), `lastNote`, `lastNoteBy`, `sortOrder` | `source = AGENT` marca las tareas creadas por agentes (MCP o Asistente); `lastNote` es la última nota visible en la tarjeta y `lastNoteBy` el nombre del agente que la escribió (vacío en notas de personas); `sortOrder` (flotante fraccional) guarda la posición dentro de la columna — vacío en tareas nunca reordenadas |
+| `Activity` | `taskId`, `actorType` (USER / AGENT / SYSTEM), `actorName`, `action`, `note` | Historial de cada tarea; las acciones de agentes (MCP y Asistente) quedan como `AGENT` con el nombre del agente |
 | `ApiToken` | `label` (nombre del agente), `tokenHash`, `tokenPreview`, `ownerKey`, `lastUsedAt`, `owner`; índice secundario sobre `tokenHash` | Tokens personales del MCP: **solo se guarda el hash SHA-256**, nunca el token en claro. Autorización `allow.owner().to(['read', 'delete'])`: el dueño solo puede leer y borrar sus registros, no crearlos |
+| `ChatMessage` | `conversationId`, `role` (USER / ASSISTANT), `content`, `status` (PENDING / DONE / ERROR), `steps[]`, `owner` | Mensajes del Asistente: los escribe solo el servidor (`chat-send` crea el par USER/PENDING; `chat-agent` completa pasos y respuesta). Autorización `allow.owner().to(['read', 'delete'])`: la web solo lee (en vivo, filtrando por `conversationId`) y puede borrar |
 
 La mutación `processMeeting(meetingId, identityId)` es la única puerta de entrada al pipeline: exige usuario autenticado en el esquema y vuelve a validar dueño y límites en la Lambda antes de tocar S3 o Step Functions.
 
 La mutación `issueApiToken(label)` es la única vía para emitir tokens del MCP: la ejecuta la Lambda `issue-api-token` con el usuario autenticado, genera el token en el servidor (`mf_…`, 24 bytes aleatorios) y persiste solo su hash, junto al `ownerKey` (`<sub>::<username>`) del llamante y una vista previa. Como el modelo `ApiToken` no permite crear registros desde el cliente, ningún usuario puede fabricar un token que apunte a los datos de otra persona. Hay un máximo de 5 tokens por usuario. El token en claro se devuelve una sola vez en la respuesta de la mutación; la página «Agentes» lo muestra en ese momento y no vuelve a mostrarlo.
 
+La mutación `sendChatMessage(conversationId, text, timeZone)` es la puerta del Asistente: exige usuario autenticado en el esquema y la ejecuta `chat-send`, que valida la conversación y el texto, aplica el límite de 60 mensajes diarios por usuario y entrega el turno a `chat-agent` de forma asíncrona (ver «Diagrama de secuencia del Asistente»).
+
 ## Decisiones técnicas y trade-offs
 
-### ¿Por qué tramos de 30 segundos?
+### ¿Por qué bloques por turno de hasta 30 s, y no trozos fijos?
 
-- **Latencia percibida y paralelismo.** Con 30 s por tramo, una reunión de 60 minutos (×2 pistas) suma hasta 240 invocaciones que Step Functions ejecuta con concurrencia 8: la transcripción tarda poco más que el tramo más lento, no que la suma de todos.
-- **Frontier de tokens por llamada.** El prompt de transcripción limita la respuesta a 1200 tokens (~1 minuto de habla densa). Un tramo de 30 s entra cómodamente, con margen, y el modelo devuelve el texto completo sin truncar.
-- **Reintento barato y localizado.** Si un tramo falla, se reintenta solo ese tramo (3 intentos), no la reunión entera.
-- **Costo del trade-off:** se pierde contexto entre tramos. Se mitiga porque la segunda etapa (gpt-oss-120b) recibe la transcripción completa y ordenada, y porque cada tramo conserva su índice temporal (`mm:ss`) y su pista.
+El corte ya no es por reloj (`CHUNK_SECONDS` dejó de existir): es por turnos de voz, en dos pasos dentro del navegador (`src/lib/audio.ts`).
+
+- **El problema del trozo fijo de 30 s.** Cada pista se cortaba por separado cada 30 s, sin mirar quién hablaba dentro del trozo. Al reordenar los trozos de «Yo» y «Ellos» se perdía el entrelazamiento real de la conversación —a qué frase de «Ellos» responde cada frase de «Yo»— y con eso se confundían los responsables de cada tarea.
+- **El problema del trozo muy corto.** Cortar en cada pausa produce clips de pocos segundos, y Voxtral transcribe esos clips mucho peor que audio más largo: alucina texto sin relación con la conversación.
+- **`SpeechSegmenter`: cortar donde hay pausas.** Trabaja sobre frames de 30 ms con una AudioWorklet por pista. Detecta habla por energía (RMS > 0,01), guarda ~0,25 s antes del inicio de la voz (pre-roll), corta tras 0,4 s de silencio si el segmento ya dura al menos 2 s, descarta segmentos con menos de 0,4 s de habla real, conserva 0,25 s del silencio final y corta a los 30 s como techo absoluto.
+- **`TurnMerger`: juntar lo seguido, cerrar al cambiar de pista.** Las intervenciones consecutivas de la misma pista se unen (con 0,3 s de relleno) en bloques de hasta 30 s —suficiente contexto para Voxtral—, y el bloque abierto de una pista **se cierra en cuanto habla la otra**. Así, ningún bloque mezcla «Yo» con «Ellos» y cada bloque es un turno (o una cadena de turnos de la misma pista).
+- **El orden se reconstruye por nombre.** Cada bloque sube como `{startMs}-{mic|sys}.wav`, donde `startMs` es su desplazamiento desde el inicio de la grabación (`chunkPath`; también vale para archivos subidos, segmentados igual). `transcribe-chunk` devuelve `{ startMs, track, text }` y `summarize-meeting` ordena por `startMs`: el diálogo llega a la minuta en su orden real.
+- **Latencia y paralelismo se mantienen.** Step Functions transcribe los bloques con un `Map` de concurrencia 8: el tiempo total es poco más que el bloque más lento, no la suma de todos, y un fallo se reintenta por bloque (3 intentos), no por reunión. El tope de 30 s por bloque sigue dejando margen frente al límite de 1200 tokens de salida de la llamada de transcripción (~1 minuto de habla densa).
+- **Costo del trade-off:** el número de bloques ya no es fijo (depende de los turnos), así que el servidor lo acota con `MAX_CHUNKS_PER_MEETING = 800`, pensado para que la lista de bloques y las transcripciones entren en el payload de 256 KB del estado de Step Functions; la grabadora se detiene además a los 60 minutos.
 
 ### ¿Por qué WAV de 16 kHz mono, codificado en el navegador?
 
-- **Lo que acepta el modelo.** Voxtral en Amazon Bedrock solo acepta audio en MP3 o WAV para el modo de entrada de audio. WAV es PCM sin compresión: codificarlo a mano en el navegador (16 bits, 16 kHz, mono) es trivial, no introduce artefactos de compresión y el peso por tramo de 30 s (~960 KB) es asumible subiéndolo de a poco mientras se graba.
+- **Lo que acepta el modelo.** Voxtral en Amazon Bedrock solo acepta audio en MP3 o WAV para el modo de entrada de audio. WAV es PCM sin compresión: codificarlo a mano en el navegador (16 bits, 16 kHz, mono) es trivial, no introduce artefactos de compresión y el peso por bloque (como máximo 30 s, ~960 KB) es asumible subiéndolo de a poco mientras se graba.
 - **16 kHz mono basta para voz.** Es la tasa clásica de la telefonía moderna; duplicar canales o tasa duplicaría costo de tokens sin mejorar la transcripción de una conversación.
 - **Sin dependencias pesadas.** El `encodeWav` es ~25 líneas propias en vez de una librería de audio; el remuestreo a 16 kHz se hace promediando ventanas (filtro paso-bajo simple) para no introducir aliasing.
 - **Costo del trade-off:** más bytes que un MP3. Se compensa omitiendo silencios y porque el audio expira a los 7 días.
@@ -103,26 +155,26 @@ La mutación `issueApiToken(label)` es la única vía para emitir tokens del MCP
 ### ¿Por qué dos pistas «Yo» / «Ellos» en vez de diarización?
 
 - **La diarización automática falló en pruebas.** Pedirle a Voxtral que separara hablantes hacía que **inventara frases**: el modelo alucinaba diálogos completos atribuidos a personas inexistentes. Para una minuta eso es inaceptable: un error de transcripción se corrige; una frase inventada parece evidencia.
-- **Dos pistas físicas son fiables.** El micrófono siempre es «Yo» y el audio del sistema siempre es «los demás»: esa separación es exacta por construcción, sin inferencia. La diarización fina dentro de «Ellos» se delega a gpt-oss-120b, que ya trabaja sobre texto: separa a «Persona 1», «Persona 2» usando el contexto (cuando alguien es nombrado, se presenta o responde) e indica el nombre probable o `null`, con instrucción explícita de no inventar contenido y de omitir fragmentos que parezcan alucinaciones.
-- **Voxtral también puede alucinar, pero en otro lugar.** En tramos muy cortos o con voz sintética puede inventar texto sin relación con la conversación. Se mitiga omitiendo silencios (el navegador no sube esos tramos) y pidiendo al modelo de la minuta que descarte los fragmentos que no tengan relación con la conversación.
+- **Dos pistas físicas son fiables.** El micrófono siempre es «Yo» y la otra pista siempre es «los demás»: esa separación es exacta por construcción, sin inferencia. La captura de «Ellos» tiene dos vías (`SystemSource` en `src/lib/audio.ts`): compartir pestaña o pantalla con audio vía `getDisplayMedia` (Chrome/Edge; Firefox y Safari no devuelven audio por esa vía) o una **entrada de audio elegida** —normalmente un dispositivo virtual (BlackHole en Mac, VB-Cable en Windows) al que se envía el audio de la reunión—, que se graba sin procesamiento (sin cancelación de eco ni supresión de ruido) como la pista «Ellos». Si la pista compartida se pierde a mitad de grabación, la grabadora sigue solo con el micrófono y avisa. La diarización fina dentro de «Ellos» se delega a gpt-oss-120b, que ya trabaja sobre texto: separa a «Persona 1», «Persona 2» usando el contexto (cuando alguien es nombrado, se presenta o responde) e indica el nombre probable o `null`, con instrucción explícita de no inventar contenido y de omitir fragmentos que parezcan alucinaciones.
+- **Voxtral también puede alucinar, pero en otro lugar.** En bloques muy cortos o con voz sintética puede inventar texto sin relación con la conversación. Se mitiga con la segmentación por turnos (mínimos de duración y habla, bloques de hasta 30 s con contexto de la misma pista), omitiendo silencios (el navegador no sube esos bloques) y pidiendo al modelo de la minuta que descarte los fragmentos que no tengan relación con la conversación.
 - **Costo del trade-off:** dentro de «Ellos» las voces llegan mezcladas y la atribución por contexto puede fallar si nadie nombra a nadie. Es una limitación declarada; la diarización real por voz es trabajo futuro (ver README).
 
 ### ¿Por qué Step Functions y no una sola Lambda?
 
 - **Una Lambda orquestando a mano sería frágil.** Tendría que lanzar N invocaciones en paralelo, esperarlas todas, reintentar las que fallen con backoff, cumplir el timeout (15 min máximo de Lambda) sumando esperas, y dejar rastro auditable. Todo eso es exactamente lo que un estado `Map` de Step Functions ya hace: concurrencia acotada (8), reintentos declarativos por etapa (3 en transcripción, 2 en resumen), `catch` centralizado que marca la reunión `ERROR`, timeout global y logs por ejecución en CloudWatch.
-- **Observabilidad gratis.** Cada ejecución muestra qué tramo falló y cuándo, sin escribir infraestructura de reintentos ni tablas de seguimiento propias.
+- **Observabilidad gratis.** Cada ejecución muestra qué bloque falló y cuándo, sin escribir infraestructura de reintentos ni tablas de seguimiento propias.
 - **Costo del trade-off:** un servicio más que aprender y pagar (ínfimo a este volumen). A cambio, el pipeline es declarativo y `start-processing` queda como un disparador delgado que valida límites.
 
 ### ¿Por qué AppSync/DynamoDB para el tiempo real?
 
-- **La suscripción ya viene con Amplify Data.** `observeQuery` sobre `Meeting` y `Task` actualiza la minuta y el tablero solos: terminas de grabar, la pantalla muestra «Transcribiendo…» y, sin recargar ni hacer polling, aparecen el resumen y las tarjetas. Con REST + polling habría que inventar refrescos y estados de sincronización.
-- **Autorización por dueño sin código extra.** `allow.owner()` en los cuatro modelos garantiza que cada usuario solo reciba sus datos por la misma suscripción.
-- **Es la puerta del MCP.** El servidor MCP lee y escribe sobre los mismos modelos (`Task`, `Activity` con actor AGENT) vía AppSync, con autorización IAM `allow.resource(mcpServer)`: como el tablero escucha esos cambios por suscripción, el trabajo del agente se refleja al instante y muestra `🤖 <agente>: <nota>`. Escribir directo a DynamoDB rompería ese tiempo real, así que no se hace. Esa es exactamente la mitad del diferenciador del producto.
+- **La suscripción ya viene con Amplify Data.** `observeQuery` sobre `Meeting` y `Task` actualiza la minuta y el tablero solos: terminas de grabar, la pantalla muestra «Transcribiendo…» y, sin recargar ni hacer polling, aparecen el resumen y las tarjetas. Con REST + polling habría que inventar refrescos y estados de sincronización. Lo mismo aplica al chat: `ChatView` observa `ChatMessage` y ve los pasos del Asistente y su respuesta en vivo.
+- **Autorización por dueño sin código extra.** `allow.owner()` en los modelos garantiza que cada usuario solo reciba sus datos por la misma suscripción (en `ChatMessage`, el dueño solo puede leer y borrar; quien escribe es el servidor).
+- **Es la puerta del MCP y del Asistente.** El servidor MCP y `chat-agent` leen y escriben sobre los mismos modelos (`Task`, `Activity` con actor AGENT) vía AppSync, con autorización IAM `allow.resource(...)`: como el tablero escucha esos cambios por suscripción, el trabajo del agente se refleja al instante — la tarjeta pulsa en violeta, aparece un aviso («<agente> la movió») y la nota se muestra firmada (`AgentNote`: ícono de bot + nombre del agente + nota). Escribir directo a DynamoDB rompería ese tiempo real, así que no se hace. Esa es exactamente la mitad del diferenciador del producto.
 - **Costo del trade-off:** GraphQL/AppSync es menos familiar que REST para muchos equipos y las suscripciones filtran por dueño, no por consultas arbitrarias. A esta escala (tableros personales) es la opción correcta.
 
 ### Por qué Voxtral y no Amazon Transcribe
 
-Amazon Transcribe está bloqueado en el plan gratuito de esta cuenta de AWS, así que no era una opción real para la hackathon. Voxtral Small en Bedrock lo reemplaza: acepta el WAV de 30 s, transcribe en español con un prompt literal estricto y cuesta ~USD 0,007 por hora de audio. La separación voz→texto (Voxtral) y texto→minuta (gpt-oss-120b) además permite abaratar cada etapa por separado.
+Amazon Transcribe está bloqueado en el plan gratuito de esta cuenta de AWS, así que no era una opción real para la hackathon. Voxtral Small en Bedrock lo reemplaza: acepta el WAV de cada bloque por turno (hasta 30 s), transcribe en español con un prompt literal estricto y cuesta ~USD 0,007 por hora de audio. La separación voz→texto (Voxtral) y texto→minuta (gpt-oss-120b) además permite abaratar cada etapa por separado.
 
 ### Elección del modelo de la minuta
 
@@ -131,10 +183,14 @@ Los modelos de Anthropic en esta cuenta exigen completar antes un formulario de 
 - **El ganador fue gpt-oss-120b.** Separó bien a los hablantes por contexto, extrajo las 3 tareas con el responsable correcto, convirtió «el miércoles» a la fecha correcta (2026-12-16; la reunión de prueba fue el sábado 2026-12-12, por eso al mensaje se le suma el día de la semana junto a la fecha) y omitió una frase alucinada por el transcriptor.
 - **Los modelos Nova se quedaron atrás:** calcularon mal las fechas relativas y mezclaron hablantes.
 - **Hallazgo aplicable a todos:** poner `tasks` antes de `transcript` en el esquema de salida mejoró la extracción de tareas en todos los modelos comparados, porque el modelo decide compromisos y responsables antes de gastar tokens reescribiendo la transcripción completa. Por eso el esquema de `guardar_minuta` ordena título, resumen, decisiones, tareas, hablantes y recién después la transcripción.
-- **Costo:** a precio oficial en `us-east-2`, gpt-oss-120b cuesta USD 0,15 por millón de tokens de entrada y USD 0,60 por millón de salida → la minuta de una reunión de una hora ≈ USD 0,005. Sumada la transcripción de Voxtral (~USD 0,007 por hora), el total es ≈ **USD 0,01 por hora de reunión**.
-- **Permiso IAM mínimo:** como el modelo se invoca on-demand en `us-east-2` y no por un perfil de inferencia `us.`, el permiso de `summarize-meeting` es solo `arn:aws:bedrock:us-east-2::foundation-model/openai.gpt-oss-120b-1:0`.
+- **Costo:** a precio oficial en `us-east-2`, gpt-oss-120b cuesta USD 0,15 por millón de tokens de entrada y USD 0,60 por millón de salida → la minuta de una reunión de una hora ≈ USD 0,005. Sumada la transcripción de Voxtral (~USD 0,007 por hora), el total es ≈ **USD 0,01 por hora de reunión**. El Asistente usa el mismo modelo y precio por token (sin una cifra por mensaje afirmada aquí); su gasto se acota con el límite de 60 mensajes diarios por usuario y las 8 rondas de herramientas por turno.
+- **Permiso IAM mínimo:** como el modelo se invoca on-demand en `us-east-2` y no por un perfil de inferencia `us.`, el permiso de `summarize-meeting` y de `chat-agent` es solo `arn:aws:bedrock:us-east-2::foundation-model/openai.gpt-oss-120b-1:0` (en `amplify/backend.ts`, ambas Lambdas reciben ese mismo ARN).
 
 **Prueba de punta a punta medida:** reunión ficticia de 39 s con 3 voces; del disparo del pipeline a la minuta lista ≈ 17 s. Tareas generadas: «Conectar el filtro con la API» (Juan, 2026-12-16), «Revisar sensor de la estación» (Pedro, 2026-12-13) y «Preparar el informe para el cliente» (Ana).
+
+### Interfaz: motion, arrastre, tokens y modo oscuro
+
+La web (React + Vite) usa `motion` para las transiciones de vista, la entrada escalonada de listas y el vuelo de tarjetas entre columnas, envuelto en `MotionConfig reducedMotion="user"` (`src/main.tsx`) para respetar «reducir movimiento» a nivel de animaciones de la librería; los CSS refuerzan lo mismo con media queries `prefers-reduced-motion` (p. ej. el pulso de «llegada» se vuelve un anillo estático sin animación). El tablero usa `@dnd-kit/core` con sensores de mouse, tacto y teclado (anuncios para lector de pantalla incluidos) para arrastrar tarjetas entre columnas; el esquema incluye `Task.sortOrder` fraccional para guardar la posición dentro de la columna. Los íconos son `lucide-react` con un solo grosor de trazo compartido. El diseño se apoya en tokens OKLCH (`src/styles/tokens.css`: superficies, acento, agente violeta, estados, sombras, radios y duraciones de movimiento), con variante oscura automática vía `prefers-color-scheme`. La navegación principal vive en la barra superior (`App.tsx`/`AppNav`), con el botón fijo «Grabar reunión» que abre `RecordView` (selector o creación de proyecto + grabadora).
 
 ## El servidor MCP (ya implementado)
 
@@ -170,7 +226,7 @@ flowchart LR
 
 ### Las 9 herramientas
 
-Definidas en `mcp-server/tools.ts`, con anotaciones MCP: las de lectura llevan `readOnlyHint: true` y todas `openWorldHint: false`; las de escritura `readOnlyHint: false` y `destructiveHint: false` (`actualizar_tarea` además `idempotentHint: true`). Los argumentos se validan en el servidor (obligatorios, largos máximos, `estado` entre `TODO`/`IN_PROGRESS`/`DONE`, fechas `AAAA-MM-DD`): un error de validación vuelve como resultado `isError` con un mensaje en español, no como excepción del transporte.
+Definidas en `shared/agent-tools.ts` (`TOOLS` y `callTool`), el módulo compartido: el servidor MCP las expone como herramientas MCP y `chat-agent` las pasa como `toolConfig` a Converse — son las mismas 9, con la misma validación y el mismo filtrado por dueño. En el MCP llevan anotaciones: las de lectura `readOnlyHint: true` y todas `openWorldHint: false`; las de escritura `readOnlyHint: false` y `destructiveHint: false` (`actualizar_tarea` además `idempotentHint: true`). Los argumentos se validan en el servidor (obligatorios, largos máximos, `estado` entre `TODO`/`IN_PROGRESS`/`DONE`, fechas `AAAA-MM-DD`): en el MCP un error de validación vuelve como resultado `isError` con un mensaje en español, no como excepción del transporte; en el chat vuelve como bloque `toolResult` con estado `error` y el mismo mensaje, para que el modelo pueda responder sin romper el turno.
 
 | Herramienta | Acceso | Qué hace |
 |---|---|---|
@@ -184,11 +240,11 @@ Definidas en `mcp-server/tools.ts`, con anotaciones MCP: las de lectura llevan `
 | `actualizar_tarea` | Escritura | Cambia estado, título, detalles, responsable o fecha límite y deja una nota de avance; exige al menos un cambio o una nota |
 | `comentar_tarea` | Escritura | Agrega una nota de avance sin cambiar el estado |
 
-Toda lectura y toda escritura va filtrada por el dueño del token: los listados usan el filtro `owner = ownerKey` y los accesos por id (`ver_reunion`, `ver_tarea`, las escrituras) comprueban además que el registro pertenezca al principal; un id ajeno o inexistente se responde como «No existe…». Las escrituras graban también una `Activity` con `actorType = AGENT` y `actorName = <etiqueta del token>`, y firman la nota visible con `lastNoteBy = <etiqueta>`.
+Toda lectura y toda escritura va filtrada por el dueño del principal: los listados usan el filtro `owner = ownerKey` y los accesos por id (`ver_reunion`, `ver_tarea`, las escrituras) comprueban además que el registro pertenezca al principal; un id ajeno o inexistente se responde como «No existe…». Las escrituras graban también una `Activity` con `actorType = AGENT` y `actorName = <nombre del agente>`, y firman la nota visible con `lastNoteBy = <nombre del agente>` (en el MCP, la etiqueta del token; en el Asistente web, «Asistente»).
 
 ### Efecto visible en el tablero
 
-Cuando un agente llama a `crear_tarea`, `actualizar_tarea` o `comentar_tarea`, la escritura entra por AppSync y el tablero —suscrito con `observeQuery`— mueve o agrega la tarjeta sin recargar. Si la tarea trae nota de agente, la tarjeta muestra `🤖 <nombre del agente>: <nota>`, donde la firma es el campo `lastNoteBy` que el MCP completa con la etiqueta del token. Así el trabajo del agente se lee como actividad firmada en el mismo lugar donde la persona mueve sus tarjetas.
+Cuando un agente (MCP o Asistente) llama a `crear_tarea`, `actualizar_tarea` o `comentar_tarea`, la escritura entra por AppSync y el tablero —suscrito con `observeQuery`— mueve o agrega la tarjeta sin recargar. `BoardView` detecta el cambio llegado desde fuera de la pestaña y lo marca: la tarjeta pulsa en violeta (`is-fresh`, con el token `--agent`), aparece una etiqueta («<agente> la movió», «<agente> comentó») y un toast breve; si la tarea trae nota de agente, `AgentNote` la muestra con ícono de bot y el nombre del agente (el campo `lastNoteBy`). Así el trabajo del agente se lee como actividad firmada en el mismo lugar donde la persona arrastra sus tarjetas entre columnas (`@dnd-kit`, con mouse, tacto o teclado; el orden dentro de la columna queda previsto en el esquema con `Task.sortOrder`, flotante fraccional).
 
 ### Prueba E2E medida (12 de diciembre de 2026, sandbox, usuario de prueba)
 
@@ -219,4 +275,4 @@ Se implementó primero un **MCP propio en una Lambda detrás de una API Gateway 
 
 ### Lo que falta
 
-El **chat con el agente dentro de la web** sigue en construcción y todavía no está en la app. Cuando exista, reutilizará exactamente estas herramientas con la sesión de la persona (sin token personal), igual que el pipeline reutiliza AppSync: el agente conversará sobre las reuniones y moverá tareas sin salir de Minuta Facilito.
+El **chat con el agente dentro de la web ya existe** (ver «Diagrama de secuencia del Asistente» arriba): reutiliza exactamente estas herramientas desde `shared/agent-tools.ts` con la sesión de la persona (sin token personal), igual que el pipeline reutiliza AppSync. Lo que sigue como mejora futura es lo declarado en el MCP: OAuth con Cognito en lugar del token personal, búsqueda semántica en lugar de búsqueda por palabras e índices por dueño para dejar de resolver los listados por filtro (scan).

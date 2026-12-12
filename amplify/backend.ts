@@ -1,6 +1,8 @@
 import { defineBackend } from '@aws-amplify/backend';
 import { Duration, Stack } from 'aws-cdk-lib';
 import * as apigw from 'aws-cdk-lib/aws-apigatewayv2';
+import * as events from 'aws-cdk-lib/aws-events';
+import * as eventTargets from 'aws-cdk-lib/aws-events-targets';
 import { HttpLambdaIntegration } from 'aws-cdk-lib/aws-apigatewayv2-integrations';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as logs from 'aws-cdk-lib/aws-logs';
@@ -17,6 +19,7 @@ import { mcpServer } from './functions/mcp-server/resource';
 import { chatSend } from './functions/chat-send/resource';
 import { chatAgent } from './functions/chat-agent/resource';
 import { transcribeVoice } from './functions/transcribe-voice/resource';
+import { liveTranscribe } from './functions/live-transcribe/resource';
 import { SUMMARY_MODEL_ID, TRANSCRIBE_MODEL_ID } from './functions/shared/models';
 
 const backend = defineBackend({
@@ -31,11 +34,13 @@ const backend = defineBackend({
   chatSend,
   chatAgent,
   transcribeVoice,
+  liveTranscribe,
 });
 
 const startFn = backend.startProcessing.resources.lambda;
 const transcribeFn = backend.transcribeChunk.resources.lambda;
 const summarizeFn = backend.summarizeMeeting.resources.lambda;
+const liveFn = backend.liveTranscribe.resources.lambda;
 const bucket = backend.storage.resources.bucket;
 
 // Raw meeting audio is only needed until the minuta is generated.
@@ -52,6 +57,7 @@ const transcribeModelPolicy = new iam.PolicyStatement({
 });
 transcribeFn.addToRolePolicy(transcribeModelPolicy);
 backend.transcribeVoice.resources.lambda.addToRolePolicy(transcribeModelPolicy);
+liveFn.addToRolePolicy(transcribeModelPolicy);
 // A "us." inference profile may route to any US Region, so its model ARN is granted in every Region it may reach.
 const summaryResources = SUMMARY_MODEL_ID.startsWith('us.')
   ? [
@@ -84,6 +90,30 @@ backend.transcribeVoice.resources.lambda.addToRolePolicy(
   new iam.PolicyStatement({ actions: ['s3:GetObject', 's3:DeleteObject'], resources: [voiceNotes] }),
 );
 backend.transcribeVoice.addEnvironment('AUDIO_BUCKET', bucket.bucketName);
+
+// --- Live transcription: each meeting block is transcribed as soon as it reaches S3 ---
+// S3 publishes to EventBridge and the rule lives in this (data) stack: an S3 notification pointing at a
+// function with data access would make the storage and data stacks depend on each other.
+backend.storage.resources.cfnResources.cfnBucket.notificationConfiguration = {
+  eventBridgeConfiguration: { eventBridgeEnabled: true },
+};
+const meetingBlocks = ['meetings/*-mic.wav', 'meetings/*-sys.wav'];
+liveFn.addToRolePolicy(
+  new iam.PolicyStatement({ actions: ['s3:GetObject'], resources: meetingBlocks.map((pattern) => bucket.arnForObjects(pattern)) }),
+);
+backend.liveTranscribe.addEnvironment('AUDIO_BUCKET', bucket.bucketName);
+new events.Rule(pipelineStack, 'LiveTranscribeRule', {
+  description: 'Transcribes each meeting audio block on upload (voice notes never match)',
+  eventPattern: {
+    source: ['aws.s3'],
+    detailType: ['Object Created'],
+    detail: {
+      bucket: { name: [bucket.bucketName] },
+      object: { key: meetingBlocks.map((wildcard) => ({ wildcard })) },
+    },
+  },
+  targets: [new eventTargets.LambdaFunction(liveFn, { retryAttempts: 2, maxEventAge: Duration.minutes(10) })],
+});
 
 // --- Step Functions pipeline: transcribe chunks in parallel, then summarize ---
 const transcribeEach = new sfn.Map(pipelineStack, 'TranscribeChunks', {

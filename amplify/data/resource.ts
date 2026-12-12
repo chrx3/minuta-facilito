@@ -6,6 +6,8 @@ import { mcpServer } from '../functions/mcp-server/resource';
 import { chatSend } from '../functions/chat-send/resource';
 import { chatAgent } from '../functions/chat-agent/resource';
 import { transcribeVoice } from '../functions/transcribe-voice/resource';
+import { liveTranscribe } from '../functions/live-transcribe/resource';
+import { transcribeChunk } from '../functions/transcribe-chunk/resource';
 
 const schema = a.schema({
   Project: a
@@ -129,6 +131,22 @@ const schema = a.schema({
     .handler(a.handler.function(transcribeVoice))
     .authorization((allow) => [allow.authenticated()]),
 
+  // One audio block of a meeting, transcribed by liveTranscribe as soon as it reaches S3 (id: {meetingId}_{startMs}_{track}).
+  // The final pipeline reuses the text instead of calling Voxtral again. Written only by functions; the owner reads it live.
+  TranscriptSegment: a
+    .model({
+      meetingId: a.id().required(),
+      startMs: a.integer().required(),
+      track: a.enum(['mic', 'sys']),
+      text: a.string(),
+      status: a.enum(['PENDING', 'DONE', 'ERROR']),
+      // Cognito identity folder the block was uploaded to: a segment is reused only for audio of that same folder.
+      identityId: a.string(),
+      owner: a.string(),
+    })
+    .secondaryIndexes((index) => [index('meetingId').sortKeys(['startMs'])])
+    .authorization((allow) => [allow.owner().to(['read'])]),
+
   processMeeting: a
     .mutation()
     .arguments({ meetingId: a.id().required(), identityId: a.string().required() })
@@ -143,6 +161,8 @@ const schema = a.schema({
   allow.resource(chatSend),
   allow.resource(chatAgent),
   allow.resource(transcribeVoice),
+  allow.resource(liveTranscribe),
+  allow.resource(transcribeChunk).to(['query']),
 ]);
 
 export type Schema = ClientSchema<typeof schema>;

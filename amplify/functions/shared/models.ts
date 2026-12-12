@@ -16,6 +16,22 @@ export const MAX_MEETINGS_PER_DAY = 1000;
 export type Track = 'mic' | 'sys';
 
 export type Segment = { startMs: number; track: Track; text: string };
+
+// A meeting audio block: meetings/{identityId}/{meetingId}/{startMs}-{mic|sys}.wav (voice notes live in voice/ and never match).
+export const CHUNK_KEY = /^meetings\/([\w-]+:[\w-]+)\/([\w-]+)\/(\d+)-(mic|sys)\.wav$/;
+
+export function parseChunkKey(key: string) {
+  const match = key.match(CHUNK_KEY);
+  if (!match || match[2] === 'voice') return null;
+  return { identityId: match[1], meetingId: match[2], startMs: Number(match[3]), track: match[4] as Track };
+}
+
+// TranscriptSegment ids are deterministic, so a redelivered S3 event finds the segment it already wrote.
+export function segmentId(meetingId: string, startMs: number, track: Track) {
+  return `${meetingId}_${startMs}_${track}`;
+}
+// Same floor as the browser's speech segmenter: below it Voxtral tends to make up text.
+export const MIN_CHUNK_SPEECH_SECONDS = 0.4;
 export const MAX_CHAT_MESSAGES_PER_DAY = 60;
 
 // Voice dictation to the assistant: one clip per question, transcribed with TRANSCRIBE_MODEL_ID.

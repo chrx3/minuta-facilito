@@ -47,6 +47,9 @@ const schema = a.schema({
       lastNote: a.string(),
       // Name of the agent that wrote lastNote through the MCP server; empty for notes written by people.
       lastNoteBy: a.string(),
+      // Position within its board column (fractional, so a move only rewrites the moved task).
+      // Empty for tasks never reordered; the board then orders them by creation time.
+      sortOrder: a.float(),
       // Explicit so the pipeline (IAM) can create tasks on behalf of the meeting owner.
       owner: a.string(),
       activity: a.hasMany('Activity', 'taskId'),

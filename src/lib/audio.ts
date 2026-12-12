@@ -1,5 +1,7 @@
 export const TARGET_RATE = 16000
 export const MAX_MINUTES = 60
+/** Mirrors MAX_MEETINGS_PER_DAY in amplify/functions/shared/models.ts, which the backend enforces. */
+export const MAX_MEETINGS_PER_DAY = 10
 const SILENCE_RMS = 0.004
 
 // Each track is cut at pauses in speech, and consecutive utterances of the same track are joined

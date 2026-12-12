@@ -7,6 +7,7 @@ import { client } from '../lib/client'
 import { formatClock } from '../lib/format'
 import { EASE_OUT } from '../lib/motion'
 import {
+  MAX_MEETINGS_PER_DAY,
   MAX_MINUTES,
   MeetingRecorder,
   chunkPath,
@@ -78,6 +79,25 @@ export function RecorderPanel({ projectId, onCreated }: { projectId: string; onC
     return () => navigator.mediaDevices.removeEventListener('devicechange', refresh)
   }, [captureSystem, phase])
 
+  // The backend enforces the daily quota when processing; checking first avoids recording audio that cannot be processed.
+  async function assertQuotaLeft() {
+    const today = new Date().toISOString().slice(0, 10)
+    let processed = 0
+    let nextToken: string | null | undefined
+    do {
+      const page = await client.models.Meeting.list({
+        filter: { createdAt: { beginsWith: today }, status: { ne: 'RECORDING' } },
+        selectionSet: ['id'],
+        nextToken,
+      })
+      processed += page.data.length
+      nextToken = page.nextToken
+    } while (nextToken && processed < MAX_MEETINGS_PER_DAY)
+    if (processed >= MAX_MEETINGS_PER_DAY) {
+      throw new Error(`Ya procesaste ${MAX_MEETINGS_PER_DAY} reuniones hoy, el máximo diario. El contador se reinicia a las 00:00 UTC.`)
+    }
+  }
+
   async function createMeeting(meetingTitle: string) {
     const { identityId } = await fetchAuthSession()
     if (!identityId) throw new Error('No se pudo obtener tu identidad. Vuelve a iniciar sesión.')
@@ -130,6 +150,7 @@ export function RecorderPanel({ projectId, onCreated }: { projectId: string; onC
     e.preventDefault()
     setError('')
     try {
+      await assertQuotaLeft()
       const rec = new MeetingRecorder({
         onChunk: upload,
         onLevel: (track, level) => setLevels((l) => ({ ...l, [track]: level })),
@@ -169,6 +190,7 @@ export function RecorderPanel({ projectId, onCreated }: { projectId: string; onC
     if (!file) return
     setError('')
     try {
+      await assertQuotaLeft()
       setPhase('uploading')
       const { chunks, durationSec } = await fileToChunks(file)
       if (chunks.length === 0) throw new Error('No se detectó voz en el archivo.')

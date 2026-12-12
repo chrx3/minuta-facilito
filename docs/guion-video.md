@@ -6,7 +6,7 @@
 
 - URL pública: https://main.d32v0mfvwuzke0.amplifyapp.com — sesión iniciada y micrófono funcionando.
 - Navegador Chrome o Edge (solo ahí funciona grabar «Ellos»); a mano el diálogo de compartir pantalla con «Compartir audio» activado.
-- El tramo MCP de la demo (3:15–3:55) requiere el servidor MCP desplegado y el agente (Claude Code) conectado con tu token personal. Si al momento de grabar el MCP aún no está listo, graba el video sin ese tramo y avísalo al jurado como «en construcción»; no guiones una demo que en pantalla no ocurre.
+- El tramo MCP de la demo (3:15–3:55) **ya no es condicional**: el servidor MCP está implementado. Antes de grabar, deja todo probado en vivo — no lo improvises en la toma: (1) token personal creado en **Agentes** con la etiqueta exacta `Claude Code` (ese nombre es el que firma las notas en el tablero), (2) Claude Code conectado una vez con el comando y la URL que muestra la página «Agentes» (`claude mcp add --transport http minuta-facilito <URL> --header "Authorization: Bearer <token>"`), sin mostrar el token en pantalla, y (3) el **tablero abierto a la vista en la misma cuenta dueña del token**, listo para la pantalla dividida. Una pasada de ensayo con una tarea de prueba basta para confirmar que la tarjeta se mueve sola.
 - La reunión ficticia siguiente dura ~75–90 segundos leída en voz natural. Al detener la grabación, el procesamiento real puede tardar lo suyo: usa un corte honesto al estado «Procesando…» y vuelve con la minuta ya lista (sin fingir que fue instantáneo). Como referencia medida en una prueba distinta (reunión ficticia de 39 s con 3 voces), del disparo del pipeline a la minuta lista pasaron ≈ 17 s, con las 3 tareas y sus responsables ya extraídos.
 
 ---
@@ -33,7 +33,7 @@
 
 **Locución (45 s):**
 
-> «El navegador sube el audio en tramos de treinta segundos a Amazon S3, omitiendo los silencios. Una mutación dispara AWS Step Functions, que transcribe los tramos en paralelo con Mistral Voxtral Small en Amazon Bedrock. Después, gpt-oss-120b —el modelo abierto de OpenAI en Amazon Bedrock— redacta la minuta y crea las tareas en DynamoDB vía AppSync, y el tablero se actualiza solo. Todo corre en la Región us-east-2, con Cognito, Amplify Hosting y Lambda… y cuesta alrededor de un centavo de dólar por hora de reunión. La siguiente pieza, en construcción, es un servidor MCP en Lambda y API Gateway para que los agentes consulten y actualicen el mismo tablero.»
+> «El navegador sube el audio en tramos de treinta segundos a Amazon S3, omitiendo los silencios. Una mutación dispara AWS Step Functions, que transcribe los tramos en paralelo con Mistral Voxtral Small en Amazon Bedrock. Después, gpt-oss-120b —el modelo abierto de OpenAI en Amazon Bedrock— redacta la minuta y crea las tareas en DynamoDB vía AppSync, y el tablero se actualiza solo. Todo corre en la Región us-east-2, con Cognito, Amplify Hosting y Lambda… y cuesta alrededor de un centavo de dólar por hora de reunión. Y la última pieza: un servidor MCP en Lambda detrás de una API Gateway HTTP API, con token personal, para que los agentes —Claude Code, por ejemplo— consulten y actualicen el mismo tablero, escribiendo vía AppSync para que todo se vea en vivo.»
 
 ## 1:45–4:00 · Demo en vivo (2:15)
 
@@ -87,11 +87,11 @@ Personas: **Lucía** (tú, «Yo», PM), **Marco** (desarrollador, «Ellos») y *
 
 ### 3:15–3:55 · El agente toma una tarea vía MCP (40 s)
 
-**En pantalla:** terminal con el agente (Claude Code). Escribes la orden; se ve cómo lista las tareas, toma la de Marco («Corregir eje Y del gráfico PM2.5»), la marca En progreso y trabaja brevemente (o muestras su resumen de trabajo). En paralelo, o en pantalla dividida, el tablero: la tarjeta se mueve sola a «En progreso» mostrando `🤖 Claude Code …`; al terminar el agente marca Hecho con un comentario y la tarjeta salta a «Hecho» sola.
+**En pantalla:** pantalla dividida, sin cortes. A un lado, la terminal con Claude Code ya conectado por MCP (token creado antes en **Agentes**, nunca visible); al otro, el tablero de la misma cuenta con la tarjeta de Marco («Corregir eje Y del gráfico PM2.5») quieta en Pendiente. Escribes la orden —«trabaja en la tarea de Marco y ve dejando notas»— y dejas correr al agente en silencio: se ve cómo llama `listar_tareas`/`ver_tarea`, toma la tarea y la marca En progreso con `actualizar_tarea` dejando su primera nota. Ahí está el momento: **sin tocar el tablero, la tarjeta se mueve sola a «En progreso» y muestra `🤖 Claude Code: …`**. El agente trabaja un instante y cierra con `comentar_tarea` (o un nuevo `actualizar_tarea` con la nota de cierre) y la tarjeta salta a «Hecho» sola, todavía firmada por el agente. Si el agente tarda más de unos segundos, no rellenes con explicación: deja que el movimiento en vivo hable.
 
 **Locución (40 s):**
 
-> «Esto es lo que ninguna app de notas hace: abro mi agente, Claude Code, conectado por MCP, y le digo: “toma mi tarea de Minuta Facilito y trabájala”. Él la lista, se la asigna y la marca en progreso… y miren el tablero: la tarjeta se movió sola, con el robot del agente. Trabaja, deja su comentario y la marca como hecha. La reunión se convirtió en trabajo ejecutado, y el avance se vio en vivo.»
+> «Esto es lo que ninguna app de notas hace: a la izquierda, mi agente Claude Code, conectado por MCP con mi token personal; a la derecha, el tablero. Le digo: “trabaja en la tarea de Marco y ve dejando notas”. Él la lista, la toma y la marca en progreso… y miren el tablero: la tarjeta se movió sola, firmada `🤖 Claude Code`. Trabaja, deja su nota de cierre y la marca como hecha, y la tarjeta salta sola otra vez. La reunión se convirtió en trabajo ejecutado, y el avance se vio en vivo, sin que yo tocara nada.»
 
 ### 3:55–4:00 · Puente al cierre (5 s)
 

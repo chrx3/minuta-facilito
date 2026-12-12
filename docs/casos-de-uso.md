@@ -1,6 +1,6 @@
 # Casos de uso de Minuta Facilito
 
-Cinco escenarios concretos. Todos los nombres, empresas y datos son ficticios y sirven solo para ilustrar el flujo. Las marcas «(MCP)» indican pasos del servidor MCP, que está en construcción: el resto del flujo ya funciona hoy.
+Cinco escenarios concretos. Todos los nombres, empresas y datos son ficticios y sirven solo para ilustrar el flujo. Las marcas «(MCP)» indican pasos a través de un agente conectado al servidor MCP, que **ya está implementado** (Lambda `mcp-server` detrás de una API Gateway HTTP API, con token personal creado en la página «Agentes»): el resto del flujo también funciona hoy. Cada agente ve solo los datos del dueño de su token. Lo único que sigue en construcción es el chat con el agente dentro de la propia web, que no aparece en estos escenarios: hoy el agente trabaja desde su propio cliente (Claude Code, Cursor, VS Code…).
 
 Nota técnica breve: en todos los escenarios la minuta y las tareas las redacta gpt-oss-120b (`openai.gpt-oss-120b-1:0`) en Amazon Bedrock sobre la transcripción de Mistral Voxtral Small, a un costo total de ≈ USD 0,01 por hora de reunión. Las tareas se crean a nombre del dueño de la reunión (`owner` explícito en el pipeline), así que aparecen directamente en su tablero personal.
 
@@ -14,9 +14,9 @@ Nota técnica breve: en todos los escenarios la minuta y las tareas las redacta 
 2. A las 9:00 abre la reunión en una pestaña de Chrome, marca «Grabar también a los demás» y comparte la ventana de Meet con audio. La daily ocurre; les avisa al equipo que está grabando.
 3. A los 15 minutos pulsa «Terminar y generar minuta». En menos de un minuto el pipeline transcribe (30 s por tramo, en paralelo) y redacta la minuta.
 4. En su tablero personal por proyecto ya están las tareas de la daily: «Corregir redirección tras login caducado — Marco, vence mañana», «Subir seed de datos de prueba al entorno dev — Yo, vence el jueves», cada una con su fecha extraída de la conversación.
-5. Marco abre Claude Code en su repo y le pide (MCP): «Toma mis tareas pendientes de Minuta Facilito y trabaja en la primera». El agente lista las tareas, elige la suya y la marca En progreso (`actualizar_tarea`).
+5. La tech lead conecta Claude Code una sola vez con un token de su cuenta creado en **Agentes** (etiqueta «Claude Code», así firma sus notas) y le pide (MCP): «Toma la tarea de Marco en Minuta Facilito y trabájala». El agente empieza por `listar_tareas`, abre la tarea de Marco con `ver_tarea` y la marca En progreso con una nota usando `actualizar_tarea` —el agente trabaja sobre los datos de la dueña del token, que es quien grabó la daily y creó el proyecto—.
 6. En el tablero, la tarjeta se mueve sola a «En progreso» y muestra `🤖 Claude Code: trabajando en la redirección…`.
-7. Al terminar, el agente marca la tarea como Hecho y deja un comentario con el resumen del cambio. La tech lead lo ve en el tablero sin que nadie haya tocado nada.
+7. Al terminar, el agente marca la tarea como Hecho con `actualizar_tarea` y, si quiere dejar el detalle sin mover el estado, agrega notas con `comentar_tarea`. La tech lead lo ve en el tablero sin que nadie haya tocado nada.
 8. El lunes, en el planning, el equipo revisa la minuta de la semana anterior buscando «¿qué decidimos sobre caché?» (MCP: `buscar_en_reuniones`) antes de decidir de nuevo.
 
 **Beneficio.** Desaparece la «minuta que nadie lee» y el «yo pensé que lo hacía otro»: cada acuerdo sale de la reunión como tarjeta con responsable y fecha, y un agente de código puede ejecutarlas mientras el equipo sigue en lo suyo, con el avance visible en tiempo real.
@@ -31,8 +31,8 @@ Nota técnica breve: en todos los escenarios la minuta y las tareas las redacta 
 2. En la reunión presencial activa solo su micrófono (pista «Yo») y deja el celular con la app grabando sobre la mesa; en la parte híbrida por Teams suma la pista «Ellos» desde Chrome con el audio de la ventana.
 3. Al terminar, la minuta queda con el resumen («Se revisó el comportamiento del sensor del norte durante la semana de altas temperaturas»), las decisiones («Se baja el umbral de alerta a 35 µg/m³», dato de ejemplo) y las tareas: «Enviar informe de mantención de la estación 3 — Sofía, vence el viernes 18».
 4. El consultor comparte la minuta con el cliente en la siguiente visita (el texto queda en su cuenta; el audio se borra solo a los 7 días).
-5. Semanas después, ante una duda del cliente («¿quedamos en cambiar la batería de la estación 2 o en esperar?»), el consultor busca en sus reuniones (MCP: `buscar_en_reuniones`) y abre el resumen exacto (MCP: `ver_resumen_reunion`) en vez de revisar correos.
-6. Un agente (MCP) revisa cada mañana las tareas con vencimiento próximo y avisa en el tablero marcando las notas correspondientes, para que ninguna mantención de sensor quede vencida en silencio.
+5. Semanas después, ante una duda del cliente («¿quedamos en cambiar la batería de la estación 2 o en esperar?»), el consultor le pregunta a su agente (MCP): el agente busca con `buscar_en_reuniones` («batería estación 2») y abre el resultado con `ver_reunion`, que trae el resumen, las decisiones y las tareas de esa reunión —y la transcripción, solo si la pide con `incluirTranscripcion`— en vez de revisar correos.
+6. Un agente (MCP) revisa cada mañana el tablero con `listar_tareas` (pendientes del proyecto del cliente) y, ante una mantención de sensor por vencer, deja el aviso en la propia tarea con `comentar_tarea`, para que ninguna quede vencida en silencio.
 
 **Beneficio.** Cada reunión con cliente termina con un acta escrita, decisiones fechadas y tareas asignadas, sin que el consultor tenga que redactar nada a mano después. La trazabilidad «qué acordamos» se responde en segundos y con la conversación original como respaldo.
 
@@ -46,7 +46,7 @@ Nota técnica breve: en todos los escenarios la minuta y las tareas las redacta 
 2. Graba la reunión con las dos pistas (su micrófono + audio de Meet). Al finalizar, la minuta separa quién dijo qué por contexto y extrae las tareas: «Modelar la base de datos — Tomás, vence el martes», «Cotizar sensores para el prototipo — Yo».
 3. Las tareas quedan en el tablero del proyecto. Cada uno abre el suyo antes de la siguiente reunión y mueve las tarjetas a En progreso/Hecho con los botones del tablero.
 4. La semana siguiente, antes de grabar de nuevo, consultan la minuta anterior en la app para repasar decisiones en 30 segundos.
-5. (MCP) El agente de uno de ellos toma la tarea «Escribir script de limpieza de datos del sensor» y la deja Hecho con un comentario enlazando el archivo, visible para todo el grupo en la siguiente sesión.
+5. (MCP) El agente de una de ellas —conectado con su token, así que trabaja solo sobre **sus** tareas, porque el tablero es personal y sin equipos— toma «Escribir script de limpieza de datos del sensor» con `listar_tareas`/`ver_tarea`, la deja Hecho con `actualizar_tarea` y enlaza el archivo en una nota con `comentar_tarea`; la nota queda visible en su tablero para repasarla juntos en la siguiente sesión.
 
 **Beneficio.** El trabajo grupal deja de depender de la memoria del chat: hay un solo lugar con los acuerdos, los responsables y las fechas, y la minuta se escribe sola mientras conversan.
 
@@ -60,7 +60,7 @@ Nota técnica breve: en todos los escenarios la minuta y las tareas las redacta 
 2. Cada minuta genera sus tareas en el proyecto respectivo; el tablero personal las muestra todas juntas, filtrables por cliente, con responsable y fecha.
 3. El lunes revisa vencimientos: «Propuesta rebranding — Cliente A, vence jueves», «Ajustar mockups — Cliente B, vence mañana». Mueve lo que está en curso.
 4. Cuando un cliente pregunta «¿en qué quedamos con el presupuesto?», abre la minuta de esa reunión (resumen, decisiones y transcripción) en vez de releer correos.
-5. (MCP) Su agente de IA, conectado con su token, revisa sus tareas pendientes y le comenta en el tablero qué preparar hoy según vencimientos, o marca como Hecho la tarea «Enviar presentación» después de que ella lo confirma.
+5. (MCP) Su agente de IA, conectado con su token personal, revisa el tablero con `listar_tareas` (pendientes, ordenadas por vencimiento) y le deja en la tarea correspondiente una nota con `comentar_tarea` sobre qué preparar hoy; después de que ella lo confirma, marca «Enviar presentación» como Hecho con `actualizar_tarea` y una nota breve. En su tablero se lee `🤖 <nombre del agente>: …` en cada nota.
 
 **Beneficio.** Separación por cliente y una sola vista de vencimientos: menos promesas olvidadas, menos tiempo redactando actas entre reunión y reunión, y denominadores comunes («lo que acordé con cada cliente») localizables en segundos.
 

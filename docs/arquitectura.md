@@ -4,8 +4,8 @@ Este documento describe cómo viaja una reunión desde el micrófono hasta el ta
 
 Estado de las piezas:
 
-- **Implementado:** grabación en el navegador, subida a S3, mutación `processMeeting`, pipeline de Step Functions (transcripción en paralelo + minuta), datos en AppSync/DynamoDB y tablero en tiempo real.
-- **En construcción:** servidor MCP en Lambda + API Gateway y chat con el agente dentro de la web. Se documentan al final de este archivo como diseño objetivo.
+- **Implementado:** grabación en el navegador, subida a S3, mutación `processMeeting`, pipeline de Step Functions (transcripción en paralelo + minuta), datos en AppSync/DynamoDB, tablero en tiempo real y servidor MCP (Lambda `mcp-server` detrás de una API Gateway HTTP API, con tokens personales emitidos por `issue-api-token`).
+- **En construcción:** solo el chat con el agente dentro de la web, que reutilizará las mismas herramientas MCP. Hoy no existe en la app: el agente se conecta desde su propio cliente (Claude Code, Cursor, VS Code…).
 
 ## Diagrama de secuencia del pipeline
 
@@ -76,10 +76,13 @@ Definido en `amplify/data/resource.ts`, todo con autorización por dueño (`allo
 |---|---|---|
 | `Project` | `name`, `description` | Contiene reuniones y tareas (`hasMany`) |
 | `Meeting` | `projectId`, `title`, `status` (RECORDING / PROCESSING / DONE / ERROR), `startedAt`, `durationSec`, `summary`, `decisions[]`, `transcript` (JSON) | La transcripción se guarda como JSON con `speakers` y `turns` |
-| `Task` | `projectId`, `meetingId`, `title`, `details`, `status` (TODO / IN_PROGRESS / DONE), `assignee`, `dueDate`, `source` (MEETING / USER / AGENT), `lastNote` | `source = AGENT` y `lastNote` ya anticipan al MCP |
-| `Activity` | `taskId`, `actorType` (USER / AGENT / SYSTEM), `actorName`, `action`, `note` | Historial visible de cada tarea; el tablero muestra `🤖` si la tarea viene de un agente |
+| `Task` | `projectId`, `meetingId`, `title`, `details`, `status` (TODO / IN_PROGRESS / DONE), `assignee`, `dueDate`, `source` (MEETING / USER / AGENT), `lastNote`, `lastNoteBy` | `source = AGENT` marca las tareas creadas por el MCP; `lastNote` es la última nota visible en la tarjeta y `lastNoteBy` el nombre del agente que la escribió (vacío en notas de personas) |
+| `Activity` | `taskId`, `actorType` (USER / AGENT / SYSTEM), `actorName`, `action`, `note` | Historial de cada tarea; las acciones del MCP quedan como `AGENT` con el nombre del token |
+| `ApiToken` | `label` (nombre del agente), `tokenHash`, `tokenPreview`, `ownerKey`, `lastUsedAt`, `owner`; índice secundario sobre `tokenHash` | Tokens personales del MCP: **solo se guarda el hash SHA-256**, nunca el token en claro. Autorización `allow.owner().to(['read', 'delete'])`: el dueño solo puede leer y borrar sus registros, no crearlos |
 
 La mutación `processMeeting(meetingId, identityId)` es la única puerta de entrada al pipeline: exige usuario autenticado en el esquema y vuelve a validar dueño y límites en la Lambda antes de tocar S3 o Step Functions.
+
+La mutación `issueApiToken(label)` es la única vía para emitir tokens del MCP: la ejecuta la Lambda `issue-api-token` con el usuario autenticado, genera el token en el servidor (`mf_…`, 24 bytes aleatorios) y persiste solo su hash, junto al `ownerKey` (`<sub>::<username>`) del llamante y una vista previa. Como el modelo `ApiToken` no permite crear registros desde el cliente, ningún usuario puede fabricar un token que apunte a los datos de otra persona. Hay un máximo de 5 tokens por usuario. El token en claro se devuelve una sola vez en la respuesta de la mutación; la página «Agentes» lo muestra en ese momento y no vuelve a mostrarlo.
 
 ## Decisiones técnicas y trade-offs
 
@@ -114,7 +117,7 @@ La mutación `processMeeting(meetingId, identityId)` es la única puerta de entr
 
 - **La suscripción ya viene con Amplify Data.** `observeQuery` sobre `Meeting` y `Task` actualiza la minuta y el tablero solos: terminas de grabar, la pantalla muestra «Transcribiendo…» y, sin recargar ni hacer polling, aparecen el resumen y las tarjetas. Con REST + polling habría que inventar refrescos y estados de sincronización.
 - **Autorización por dueño sin código extra.** `allow.owner()` en los cuatro modelos garantiza que cada usuario solo reciba sus datos por la misma suscripción.
-- **Preparado para el MCP.** El servidor MCP escribirá sobre los mismos modelos (`Task`, `Activity` con actor AGENT): como el tablero escucha esos cambios, el trabajo del agente se refleja al instante y muestra `🤖 <agente>`. Esa es exactamente la mitad del diferenciador del producto.
+- **Es la puerta del MCP.** El servidor MCP lee y escribe sobre los mismos modelos (`Task`, `Activity` con actor AGENT) vía AppSync, con autorización IAM `allow.resource(mcpServer)`: como el tablero escucha esos cambios por suscripción, el trabajo del agente se refleja al instante y muestra `🤖 <agente>: <nota>`. Escribir directo a DynamoDB rompería ese tiempo real, así que no se hace. Esa es exactamente la mitad del diferenciador del producto.
 - **Costo del trade-off:** GraphQL/AppSync es menos familiar que REST para muchos equipos y las suscripciones filtran por dueño, no por consultas arbitrarias. A esta escala (tableros personales) es la opción correcta.
 
 ### Por qué Voxtral y no Amazon Transcribe
@@ -133,13 +136,87 @@ Los modelos de Anthropic en esta cuenta exigen completar antes un formulario de 
 
 **Prueba de punta a punta medida:** reunión ficticia de 39 s con 3 voces; del disparo del pipeline a la minuta lista ≈ 17 s. Tareas generadas: «Conectar el filtro con la API» (Juan, 2026-12-16), «Revisar sensor de la estación» (Pedro, 2026-12-13) y «Preparar el informe para el cliente» (Ana).
 
-## El servidor MCP (en construcción)
+## El servidor MCP (ya implementado)
 
-Diseño objetivo, todavía no desplegado en el repo:
+### Forma y flujo
 
-- **Forma:** una Lambda detrás de Amazon API Gateway, expuesta por HTTPS con **token personal** por usuario. El token identifica al dueño, así que el MCP solo puede leer y escribir datos de ese usuario (misma autorización por dueño que la web).
-- **Herramientas:** `listar_proyectos`, `listar_tareas`, `buscar_en_reuniones`, `ver_resumen_reunion`, `actualizar_tarea`, `crear_tarea`, `comentar_tarea`.
-- **Efecto visible:** cuando un agente (Claude Code, Cursor, Codex…) llama a `actualizar_tarea`, la Lambda escribe la tarea con `source = AGENT`, actualiza `lastNote` y crea una `Activity` con `actorType = AGENT` y `actorName = <agente>`. El tablero, suscrito vía AppSync, mueve la tarjeta solo y muestra `🤖 <agente> …`.
-- **Chat dentro de la web:** reutilizará exactamente estas herramientas (mismo servidor MCP, token de la sesión) para que el agente converse sobre tus reuniones sin salir de la app.
+Un agente MCP externo (Claude Code, Cursor, VS Code, Codex…) llama al endpoint público y la Lambda del servidor lee y escribe **vía AppSync**, nunca directo a DynamoDB:
 
-El modelo de datos ya contempla todo este diseño (`Task.source`, `Task.lastNote`, `Activity.actorType`); falta desplegar el servidor MCP y el cliente de chat.
+```mermaid
+flowchart LR
+    AG["Agente MCP<br/>Claude Code · Cursor · VS Code<br/>POST /mcp con Authorization: Bearer mf_…"]
+    GW["Amazon API Gateway · HTTP API<br/>minuta-facilito-mcp · ruta /mcp<br/>CORS · throttling 10 rps / ráfaga 20"]
+    MCP["Lambda mcp-server<br/>Streamable HTTP sin estado · JSON-RPC<br/>autentica el token y ejecuta la herramienta"]
+    AS["AWS AppSync<br/>autorización IAM allow.resource(mcpServer)<br/>cliente de datos de Amplify"]
+    DDB[("Amazon DynamoDB<br/>Project · Meeting · Task<br/>Activity · ApiToken (solo hashes)")]
+    UI["Tablero en el navegador<br/>observeQuery / suscripciones"]
+
+    AG -->|"cada mensaje llega en un POST"| GW
+    GW --> MCP
+    MCP -->|"lee y escribe"| AS
+    AS --> DDB
+    DDB -.->|"suscripción en tiempo real:<br/>la tarjeta se mueve sola"| UI
+```
+
+- **Exposición (`amplify/backend.ts`).** Una HTTP API de API Gateway v2 llamada `minuta-facilito-mcp` publica la ruta `/mcp` hacia la Lambda `mcp-server`, con CORS de preflight (orígenes `*`, métodos POST/OPTIONS, headers `authorization`, `content-type`, `mcp-protocol-version`, `mcp-session-id`) y throttling de etapa de **10 rps con ráfaga de 20** en la ruta por defecto. La URL pública sale como salida `custom.mcpUrl` de Amplify y es la que la página «Agentes» muestra al usuario.
+- **Por qué las escrituras pasan por AppSync.** Si la Lambda escribiera DynamoDB directamente, el cambio existiría pero el tablero no se enteraría hasta recargar. Pasando por AppSync (con el cliente de datos de Amplify y rol IAM `allow.resource(mcpServer)`), la misma mutación que usa la web dispara las suscripciones: la tarjeta se mueve y la nota aparece en vivo. El precio es una capa más en el camino; el beneficio es que web y agente comparten un solo mecanismo de tiempo real.
+- **Transporte (`mcp-server/handler.ts`).** Streamable HTTP **sin estado**: cada POST lleva un único mensaje JSON-RPC y recibe su respuesta JSON, sin sesiones en el servidor. Soporta `initialize`, `ping`, `tools/list` y `tools/call`; las notificaciones (sin `id`) se responden `202` sin cuerpo. `initialize` negocia la versión de protocolo entre `2025-06-18`, `2025-03-26` y `2024-11-05` (si el cliente pide otra, se responde la más reciente soportada) y devuelve `serverInfo` (`minuta-facilito`, versión 1.0.0), la capacidad `tools` y unas instrucciones para el agente (empezar por `listar_proyectos`/`listar_tareas`, no inventar ids, dejar nota al avanzar una tarea, fechas `AAAA-MM-DD`). Cualquier método que no sea POST devuelve `405` (no hay canal server-initiated ni sesiones que cerrar), y un método JSON-RPC desconocido devuelve el error `-32601`.
+
+### Autenticación por token personal
+
+- **Emisión (`issue-api-token/handler.ts`, `shared/tokens.ts`).** El usuario autenticado crea el token desde la página «Agentes» con el nombre del agente (etiqueta de 1 a 40 caracteres; máximo 5 tokens por usuario). El servidor genera un token `mf_…` (24 bytes aleatorios en base64url), guarda **solo su hash SHA-256** en el modelo `ApiToken` —con el `ownerKey` del llamante, una vista previa `mf_xxx…1234` y la etiqueta— y devuelve el token en claro **una única vez** en la respuesta de la mutación `issueApiToken`. Después nadie puede recuperarlo: la lista de tokens muestra solo la vista previa y el último uso.
+- **El modelo no permite fabricar tokens ajenos (`amplify/data/resource.ts`).** `ApiToken` autoriza únicamente `allow.owner().to(['read', 'delete'])`: el dueño puede ver y revocar sus tokens, pero no crearlos ni editarlos desde el cliente. La única puerta de creación es la Lambda de emisión, que fija el `ownerKey` al usuario autenticado; así nadie puede escribir un registro que apunte a los datos de otra persona.
+- **Verificación por pedido (`mcp-server/data.ts`).** Sin header `Authorization: Bearer …` válido no hay servicio: el handler busca el hash SHA-256 del token recibido en el índice secundario `tokenHash` de `ApiToken` y obtiene el principal (`ownerKey` = `<sub>::<username>` del dueño, `agentName` = etiqueta del token). Si el token no sirve, responde **`401`** con un error JSON-RPC (`-32001`, «Token inválido o revocado…») y el header **`WWW-Authenticate: Bearer realm="minuta-facilito"`**, antes de ejecutar nada. La verificación se cachea 30 s en memoria de la Lambda, así que un token revocado —su registro se borra desde «Agentes»— deja de servir en **≤ 30 segundos**. El `lastUsedAt` del token se refresca como mucho cada 10 minutos y es lo que muestra la página «Agentes» como último uso.
+
+### Las 9 herramientas
+
+Definidas en `mcp-server/tools.ts`, con anotaciones MCP: las de lectura llevan `readOnlyHint: true` y todas `openWorldHint: false`; las de escritura `readOnlyHint: false` y `destructiveHint: false` (`actualizar_tarea` además `idempotentHint: true`). Los argumentos se validan en el servidor (obligatorios, largos máximos, `estado` entre `TODO`/`IN_PROGRESS`/`DONE`, fechas `AAAA-MM-DD`): un error de validación vuelve como resultado `isError` con un mensaje en español, no como excepción del transporte.
+
+| Herramienta | Acceso | Qué hace |
+|---|---|---|
+| `listar_proyectos` | Lectura | Proyectos del dueño con el conteo de tareas por estado |
+| `listar_reuniones` | Lectura | Reuniones grabadas (de la más reciente a la más antigua), opcionalmente de un proyecto |
+| `ver_reunion` | Lectura | Resumen, decisiones y tareas de una reunión; la transcripción solo si `incluirTranscripcion` es verdadera |
+| `buscar_en_reuniones` | Lectura | Busca palabras en títulos, resúmenes, decisiones y transcripciones; devuelve las reuniones coincidentes con fragmentos de lo dicho (máx. 10) |
+| `listar_tareas` | Lectura | Tareas del tablero con filtros opcionales por proyecto, reunión, estado, responsable y texto (máx. 100) |
+| `ver_tarea` | Lectura | Una tarea con detalles, origen e historial de actividad |
+| `crear_tarea` | Escritura | Crea una tarea en un proyecto (aparece al instante en el tablero) con `source = AGENT` y, si trae nota, `lastNote`/`lastNoteBy` firmados |
+| `actualizar_tarea` | Escritura | Cambia estado, título, detalles, responsable o fecha límite y deja una nota de avance; exige al menos un cambio o una nota |
+| `comentar_tarea` | Escritura | Agrega una nota de avance sin cambiar el estado |
+
+Toda lectura y toda escritura va filtrada por el dueño del token: los listados usan el filtro `owner = ownerKey` y los accesos por id (`ver_reunion`, `ver_tarea`, las escrituras) comprueban además que el registro pertenezca al principal; un id ajeno o inexistente se responde como «No existe…». Las escrituras graban también una `Activity` con `actorType = AGENT` y `actorName = <etiqueta del token>`, y firman la nota visible con `lastNoteBy = <etiqueta>`.
+
+### Efecto visible en el tablero
+
+Cuando un agente llama a `crear_tarea`, `actualizar_tarea` o `comentar_tarea`, la escritura entra por AppSync y el tablero —suscrito con `observeQuery`— mueve o agrega la tarjeta sin recargar. Si la tarea trae nota de agente, la tarjeta muestra `🤖 <nombre del agente>: <nota>`, donde la firma es el campo `lastNoteBy` que el MCP completa con la etiqueta del token. Así el trabajo del agente se lee como actividad firmada en el mismo lugar donde la persona mueve sus tarjetas.
+
+### Prueba E2E medida (12 de diciembre de 2026, sandbox, usuario de prueba)
+
+- Token inválido → **`401`** con `WWW-Authenticate: Bearer`.
+- `initialize` negoció la versión de protocolo **`2025-06-18`**.
+- Las **9 herramientas** respondieron en **280–560 ms**.
+- `actualizar_tarea` movió «Revisar sensor de la estación…» a **En progreso** con una nota, y la suscripción del tablero recibió el cambio en vivo firmado como «Claude Code (prueba)».
+- `crear_tarea` y `comentar_tarea` también llegaron al tablero por suscripción.
+- Los errores de validación (estado inválido, id inexistente) devolvieron `isError` con mensaje en español.
+
+### Decisión técnica: MCP propio en Lambda + HTTP API, por ahora
+
+Se implementó primero un **MCP propio en una Lambda detrás de una API Gateway HTTP API** en lugar de **Amazon Bedrock AgentCore Gateway**:
+
+- **Menos piezas y sin costo fijo.** Una HTTP API + una Lambda on-demand alcanza para exponer 9 herramientas propias con paginación y validación a medida; no hay un gateway administrado que aprovisionar ni pagar por adelantado. AgentCore Gateway queda como evolución natural si mañana hay que gobernar muchas herramientas/MCPs ajenos desde un solo punto (autorización centralizada, observabilidad de invocaciones), pero hoy sería sobreingeniería para un único servidor.
+- **Token personal simple.** El dueño crea un token por agente, lo pega como header `Authorization: Bearer …` en su cliente MCP y revoca desde la web. Es el nivel de credencial correcto para tableros personales de un solo dueño.
+- **Por qué no OAuth (todavía).** Los clientes MCP aceptan el header `Authorization`, así que el token personal funciona hoy en Claude Code, Cursor y VS Code sin flujo de consentimiento. OAuth con Cognito (registro de cliente, discovery, refresh tokens) es la mejora correcta cuando existan equipos, delegación o agentes de terceros conectándose a cuentas ajenas; mientras el tablero sea personal y lo conecte su propio dueño, el token limitado, revocable y con hash alcanza.
+
+### Limitaciones y seguridad del MCP
+
+- **Solo el hash en DynamoDB.** El token en claro existe una vez, en la respuesta de `issueApiToken`; en la base queda su SHA-256 (más una vista previa no secreta). Un volcado de la tabla no da acceso a ningún agente.
+- **Aislamiento por dueño en cada lectura y escritura.** El principal sale del token y se aplica en cada consulta y en cada `get` por id; el agente nunca puede salir del universo de datos de quien creó su token.
+- **Throttling.** La HTTP API limita `/mcp` a 10 rps / ráfaga 20 para acotar el daño de un token filtrado o un agente en bucle.
+- **Listados por filtro (scan).** Las listas filtradas recorren páginas de DynamoDB y filtran después (hasta 2000 elementos por herramienta): sirve para la escala del demo, pero a futuro hacen falta índices por `owner` para no escanear de más.
+- **Revocación en ≤ 30 s.** La caché de autenticación de 30 s en la Lambda retrasa como máximo ese intervalo el efecto de revocar un token.
+- **Búsqueda por palabras, sin semántica.** `buscar_en_reuniones` matchea términos (normalizando mayúsculas y acentos) sobre los títulos, resúmenes, decisiones y transcripciones ya cargados en memoria: no resuelve sinónimos ni preguntas conceptuales. Mejora futura: búsqueda semántica con Amazon S3 Vectors o Bedrock Knowledge Bases.
+- **Sin OAuth.** Ver la decisión anterior: queda como mejora futura sobre Cognito.
+
+### Lo que falta
+
+El **chat con el agente dentro de la web** sigue en construcción y todavía no está en la app. Cuando exista, reutilizará exactamente estas herramientas con la sesión de la persona (sin token personal), igual que el pipeline reutiliza AppSync: el agente conversará sobre las reuniones y moverá tareas sin salir de Minuta Facilito.

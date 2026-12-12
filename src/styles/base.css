@@ -15,6 +15,7 @@ body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
+  line-height: 1.5;
   caret-color: var(--accent);
   scrollbar-color: var(--border-strong) transparent;
 }
@@ -41,8 +42,9 @@ ul { margin: 0; }
 .icon { flex: none; stroke-width: 1.75; }
 
 /* ---------- Buttons ----------
-   The bare <button> is the primary action. Zero-specificity (:where) so any class overrides it cleanly. */
-:where(button) {
+   The bare <button> is the primary action. Element-level specificity: it beats Amplify's own `button { font: inherit }`
+   reset (which loads first) but any class still overrides it cleanly. */
+button {
   font: inherit; font-weight: 600; line-height: 1.2;
   display: inline-flex; align-items: center; justify-content: center; gap: 8px;
   padding: 9px 16px; min-height: 38px;
@@ -53,9 +55,9 @@ ul { margin: 0; }
     border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out),
     transform 120ms var(--ease-out);
 }
-:where(button:hover:not(:disabled)) { background: var(--accent-hover); }
-:where(button:active:not(:disabled)) { transform: scale(0.96); }
-:where(button:disabled) { opacity: 0.55; cursor: not-allowed; }
+button:where(:hover:not(:disabled)) { background: var(--accent-hover); }
+button:where(:active:not(:disabled)) { transform: scale(0.96); }
+button:where(:disabled) { opacity: 0.55; cursor: not-allowed; }
 
 /* Secondary, ghost, link and icon variants. All set background, color and border explicitly. */
 .small, .btn-secondary {
@@ -233,5 +235,5 @@ select {
 @media (prefers-reduced-motion: reduce) {
   .skeleton::after { animation: none; display: none; }
   .spin { animation-duration: 2.4s; }
-  :where(button:active:not(:disabled)) { transform: none; }
+  button:where(:active:not(:disabled)) { transform: none; }
 }

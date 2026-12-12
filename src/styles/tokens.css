@@ -15,7 +15,7 @@
   /* Accent: --accent is for fills; --accent-text for text and icons on surfaces */
   --accent: #0f7b6c;
   --accent-hover: #0b6558;
-  --accent-text: #0f7b6c;
+  --accent-text: #0b6a5c;
   --accent-soft: #e1f3ef;
   --accent-soft-strong: #bfe5dd;
   --on-accent: #fff;
@@ -25,7 +25,7 @@
   --agent-ink: oklch(0.43 0.18 290);
   --agent-soft: oklch(0.955 0.03 290);
   --agent-ring: oklch(0.7 0.14 290);
-  --progress: oklch(0.56 0.15 255);
+  --progress: oklch(0.5 0.16 255);
   --progress-soft: oklch(0.955 0.03 255);
   --warn: oklch(0.47 0.12 60);
   --warn-soft: oklch(0.96 0.05 85);

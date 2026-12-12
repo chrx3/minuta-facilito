@@ -48,6 +48,9 @@
   --amplify-components-button-link-active-color: var(--accent-text);
   --amplify-components-tabs-item-active-color: var(--accent-text);
   --amplify-components-tabs-item-active-border-color: var(--accent);
+  --amplify-components-tabs-item-border-color: var(--border-strong);
+  --amplify-colors-border-secondary: var(--border);
+  --amplify-colors-border-tertiary: var(--border);
   --amplify-components-tabs-item-hover-color: var(--accent-text);
   --amplify-components-tabs-item-focus-color: var(--accent-text);
   --amplify-components-authenticator-router-background-color: transparent;

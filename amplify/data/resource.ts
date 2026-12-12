@@ -5,6 +5,7 @@ import { issueApiToken } from '../functions/issue-api-token/resource';
 import { mcpServer } from '../functions/mcp-server/resource';
 import { chatSend } from '../functions/chat-send/resource';
 import { chatAgent } from '../functions/chat-agent/resource';
+import { transcribeVoice } from '../functions/transcribe-voice/resource';
 
 const schema = a.schema({
   Project: a
@@ -40,7 +41,9 @@ const schema = a.schema({
       meeting: a.belongsTo('Meeting', 'meetingId'),
       title: a.string().required(),
       details: a.string(),
-      status: a.enum(['TODO', 'IN_PROGRESS', 'DONE']),
+      // PROPOSED: suggested by the meeting pipeline or an agent and waiting for review on the meeting page.
+      // It is not on the board until the user approves it (moves it to TODO) or discards it (deletes it).
+      status: a.enum(['PROPOSED', 'TODO', 'IN_PROGRESS', 'DONE']),
       assignee: a.string(),
       dueDate: a.date(),
       source: a.enum(['MEETING', 'USER', 'AGENT']),
@@ -104,9 +107,26 @@ const schema = a.schema({
 
   sendChatMessage: a
     .mutation()
-    .arguments({ conversationId: a.string().required(), text: a.string().required(), timeZone: a.string() })
+    // meetingId: the meeting page the user is chatting from, so the agent knows which meeting "esta reunión" is.
+    .arguments({ conversationId: a.string().required(), text: a.string().required(), timeZone: a.string(), meetingId: a.id() })
     .returns(a.customType({ ok: a.boolean().required(), error: a.string() }))
     .handler(a.handler.function(chatSend))
+    .authorization((allow) => [allow.authenticated()]),
+
+  // One record per dictated voice note, written by transcribeVoice to enforce the daily limit.
+  VoiceNote: a
+    .model({
+      seconds: a.integer(),
+      owner: a.string(),
+    })
+    .authorization((allow) => [allow.owner().to(['read'])]),
+
+  // Transcribes a voice note the browser uploaded to meetings/{identityId}/voice/{uuid}.wav, then deletes it.
+  transcribeVoice: a
+    .mutation()
+    .arguments({ path: a.string().required() })
+    .returns(a.customType({ ok: a.boolean().required(), text: a.string(), error: a.string() }))
+    .handler(a.handler.function(transcribeVoice))
     .authorization((allow) => [allow.authenticated()]),
 
   processMeeting: a
@@ -122,6 +142,7 @@ const schema = a.schema({
   allow.resource(mcpServer),
   allow.resource(chatSend),
   allow.resource(chatAgent),
+  allow.resource(transcribeVoice),
 ]);
 
 export type Schema = ClientSchema<typeof schema>;

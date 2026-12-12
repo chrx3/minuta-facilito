@@ -24,7 +24,8 @@ const AGENT_NAME = 'Asistente';
 const MAX_TOOL_ROUNDS = 8;
 const HISTORY_MESSAGES = 20;
 
-type Event = { conversationId: string; replyId: string; ownerKey: string; timeZone: string };
+// meetingId: set when the user chats from a meeting page.
+type Event = { conversationId: string; replyId: string; ownerKey: string; timeZone: string; meetingId?: string };
 
 const toolConfig = {
   tools: TOOLS.map((tool) => ({
@@ -40,11 +41,57 @@ function stepLabel(name: string, input: Record<string, unknown>) {
     buscar_en_reuniones: `Buscando «${input.consulta ?? ''}» en tus reuniones`,
     listar_tareas: 'Revisando tus tareas',
     ver_tarea: 'Leyendo una tarea',
-    crear_tarea: `Creando la tarea «${input.titulo ?? ''}»`,
+    crear_tarea: input.estado === 'PROPOSED' ? `Proponiendo la tarea «${input.titulo ?? ''}»` : `Creando la tarea «${input.titulo ?? ''}»`,
     actualizar_tarea: 'Actualizando una tarea',
     comentar_tarea: 'Dejando una nota en una tarea',
+    descartar_tarea: 'Descartando una propuesta',
   };
   return labels[name] ?? name;
+}
+
+type TaskLine = { id: string; titulo: string; estado: string; responsable: string | null; fechaLimite: string | null; detalles?: string | null };
+type MeetingData = {
+  id: string;
+  titulo: string;
+  fecha: string;
+  proyectoId: string;
+  proyecto: string | null;
+  tareas: TaskLine[];
+  tareasPropuestas: TaskLine[];
+};
+
+// What the agent needs to talk about "esta reunión" without a tool call: its data and its tasks with their ids.
+// ver_reunion already checks that the meeting belongs to the user.
+async function meetingContext(event: Event, principal: Principal) {
+  if (!event.meetingId) return '';
+  let meeting: MeetingData;
+  try {
+    meeting = (await callTool('ver_reunion', { reunionId: event.meetingId }, principal)) as MeetingData;
+  } catch (error) {
+    console.error('Meeting context unavailable', error);
+    return '';
+  }
+  const date = new Intl.DateTimeFormat('es', { timeZone: event.timeZone, dateStyle: 'full', timeStyle: 'short' }).format(
+    new Date(meeting.fecha),
+  );
+  const line = (t: TaskLine) =>
+    `- id ${t.id}: «${t.titulo}» · responsable: ${t.responsable ?? 'sin asignar'} · fecha límite: ${t.fechaLimite ?? 'sin fecha'}` +
+    (t.estado === 'PROPOSED' ? '' : ` · estado: ${t.estado}`) +
+    (t.detalles ? ` · detalles: ${t.detalles}` : '');
+  return `
+
+El usuario está viendo la página de la reunión «${meeting.titulo}» (id ${meeting.id}), del proyecto «${meeting.proyecto ?? 'sin nombre'}» (id ${meeting.proyectoId}), del ${date}.
+Cuando hable de "esta reunión" o "la reunión", se refiere a esta. Para leer el resumen, las decisiones o la transcripción usa ver_reunion con incluirTranscripcion.
+Tareas propuestas que esperan revisión (aún no están en su tablero):
+${meeting.tareasPropuestas.map(line).join('\n') || '- ninguna'}
+Tareas de esta reunión que ya están en el tablero:
+${meeting.tareas.map(line).join('\n') || '- ninguna'}
+Con las propuestas puedes:
+- Cambiar título, responsable, fecha límite o detalles: actualizar_tarea.
+- Aprobarlas (pasan al tablero): actualizar_tarea con estado TODO.
+- Descartarlas (se borran): descartar_tarea. Solo funciona con propuestas.
+- Proponer nuevas: crear_tarea con estado PROPOSED y reunionId ${meeting.id}.
+Haz solo los cambios que el usuario pida; si pide aprobar o descartar "todas", aplícalo a cada una. Al terminar, di en una frase qué cambiaste.`;
 }
 
 function systemPrompt(timeZone: string) {
@@ -56,6 +103,7 @@ Hoy es ${today} (${isoToday}).
 - Responde en español, breve y directo. Usa listas y **negritas** cuando ayuden; no uses tablas ni encabezados.
 - Usa las herramientas para responder con datos reales; nunca inventes reuniones, tareas, personas ni fechas.
 - Para buscar qué se dijo sobre un tema usa buscar_en_reuniones; para ids usa listar_proyectos o listar_tareas.
+- Las tareas que salen de una reunión llegan como propuestas (estado PROPOSED): no están en el tablero hasta que el usuario las aprueba en la página de la reunión.
 - Antes de crear, mover o cambiar tareas, asegúrate de que el usuario lo pidió. Al hacerlo deja una nota breve: el usuario la ve en su tablero.
 - Convierte fechas relativas ("el viernes") a AAAA-MM-DD según la fecha de hoy.
 - No muestres ids salvo que el usuario los pida.`;
@@ -94,14 +142,15 @@ export const handler = async (event: Event) => {
   const principal: Principal = { ownerKey: event.ownerKey, agentName: AGENT_NAME };
   const steps: string[] = [];
   try {
-    const messages = await loadHistory(event);
+    const [messages, context] = await Promise.all([loadHistory(event), meetingContext(event, principal)]);
+    const system = systemPrompt(event.timeZone) + context;
     if (messages[messages.length - 1]?.role !== 'user') throw new Error('No user message to answer');
 
     for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
       const response = await bedrock.send(
         new ConverseCommand({
           modelId: SUMMARY_MODEL_ID,
-          system: [{ text: systemPrompt(event.timeZone) }],
+          system: [{ text: system }],
           messages,
           toolConfig,
           inferenceConfig: { maxTokens: 4000, temperature: 0.2 },

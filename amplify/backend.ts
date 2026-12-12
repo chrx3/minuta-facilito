@@ -16,6 +16,7 @@ import { issueApiToken } from './functions/issue-api-token/resource';
 import { mcpServer } from './functions/mcp-server/resource';
 import { chatSend } from './functions/chat-send/resource';
 import { chatAgent } from './functions/chat-agent/resource';
+import { transcribeVoice } from './functions/transcribe-voice/resource';
 import { SUMMARY_MODEL_ID, TRANSCRIBE_MODEL_ID } from './functions/shared/models';
 
 const backend = defineBackend({
@@ -29,6 +30,7 @@ const backend = defineBackend({
   mcpServer,
   chatSend,
   chatAgent,
+  transcribeVoice,
 });
 
 const startFn = backend.startProcessing.resources.lambda;
@@ -44,12 +46,12 @@ backend.storage.resources.cfnResources.cfnBucket.lifecycleConfiguration = {
 // --- Bedrock permissions (least privilege: only the two models we call) ---
 const pipelineStack = Stack.of(startFn);
 const { account, region } = pipelineStack;
-transcribeFn.addToRolePolicy(
-  new iam.PolicyStatement({
-    actions: ['bedrock:InvokeModel'],
-    resources: [`arn:aws:bedrock:${region}::foundation-model/${TRANSCRIBE_MODEL_ID}`],
-  }),
-);
+const transcribeModelPolicy = new iam.PolicyStatement({
+  actions: ['bedrock:InvokeModel'],
+  resources: [`arn:aws:bedrock:${region}::foundation-model/${TRANSCRIBE_MODEL_ID}`],
+});
+transcribeFn.addToRolePolicy(transcribeModelPolicy);
+backend.transcribeVoice.resources.lambda.addToRolePolicy(transcribeModelPolicy);
 // A "us." inference profile may route to any US Region, so its model ARN is granted in every Region it may reach.
 const summaryResources = SUMMARY_MODEL_ID.startsWith('us.')
   ? [
@@ -76,6 +78,12 @@ startFn.addToRolePolicy(
   }),
 );
 backend.startProcessing.addEnvironment('AUDIO_BUCKET', bucket.bucketName);
+// Voice notes: read and delete only the dictated clips, never the meeting audio.
+const voiceNotes = bucket.arnForObjects('meetings/*/voice/*');
+backend.transcribeVoice.resources.lambda.addToRolePolicy(
+  new iam.PolicyStatement({ actions: ['s3:GetObject', 's3:DeleteObject'], resources: [voiceNotes] }),
+);
+backend.transcribeVoice.addEnvironment('AUDIO_BUCKET', bucket.bucketName);
 
 // --- Step Functions pipeline: transcribe chunks in parallel, then summarize ---
 const transcribeEach = new sfn.Map(pipelineStack, 'TranscribeChunks', {

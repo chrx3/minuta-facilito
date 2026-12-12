@@ -8,6 +8,7 @@ const SERVER_INFO = { name: 'minuta-facilito', title: 'Minuta Facilito', version
 const INSTRUCTIONS = `Minuta Facilito guarda las reuniones del usuario (resumen, decisiones, transcripción) y las tareas que salieron de ellas, organizadas por proyecto.
 - Empieza con listar_proyectos o listar_tareas para conocer los ids; no inventes ids.
 - Cuando avances una tarea, usa actualizar_tarea con una nota breve de lo que hiciste: el usuario la ve en su tablero en tiempo real.
+- Las tareas que salen de una reunión llegan como propuestas (estado PROPOSED) y no están en el tablero hasta que el usuario las aprueba. listar_tareas las omite salvo que filtres por reunión o por estado PROPOSED. Para aprobar una, muévela a TODO con actualizar_tarea; para descartarla, usa descartar_tarea.
 - Fechas en formato AAAA-MM-DD.`;
 
 type JsonRpcRequest = { jsonrpc: '2.0'; id?: string | number | null; method: string; params?: Record<string, unknown> };

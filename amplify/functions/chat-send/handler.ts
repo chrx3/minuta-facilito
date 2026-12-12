@@ -13,7 +13,7 @@ const client = generateClient<Schema>();
 const lambda = new LambdaClient();
 const CHAT_AGENT_FUNCTION = process.env.CHAT_AGENT_FUNCTION!;
 
-type Args = { conversationId: string; text: string; timeZone?: string | null };
+type Args = { conversationId: string; text: string; timeZone?: string | null; meetingId?: string | null };
 type Result = { ok: boolean; error?: string };
 
 function validTimeZone(timeZone?: string | null) {
@@ -37,6 +37,9 @@ export const handler: AppSyncResolverHandler<Args, Result> = async (event) => {
   const text = event.arguments.text.trim();
   if (!/^[\w-]{8,64}$/.test(conversationId)) return { ok: false, error: 'Conversación inválida' };
   if (!text || text.length > 2000) return { ok: false, error: 'El mensaje debe tener entre 1 y 2000 caracteres' };
+  // chat-agent checks that the meeting belongs to the caller before using it.
+  const meetingId = event.arguments.meetingId ?? undefined;
+  if (meetingId !== undefined && !/^[\w-]{1,64}$/.test(meetingId)) return { ok: false, error: 'Reunión inválida' };
 
   const today = new Date().toISOString().slice(0, 10);
   const { data: todays, errors } = await client.models.ChatMessage.list({
@@ -65,7 +68,13 @@ export const handler: AppSyncResolverHandler<Args, Result> = async (event) => {
     new InvokeCommand({
       FunctionName: CHAT_AGENT_FUNCTION,
       InvocationType: 'Event',
-      Payload: JSON.stringify({ conversationId, replyId: reply.id, ownerKey, timeZone: validTimeZone(event.arguments.timeZone) }),
+      Payload: JSON.stringify({
+        conversationId,
+        replyId: reply.id,
+        ownerKey,
+        timeZone: validTimeZone(event.arguments.timeZone),
+        meetingId,
+      }),
     }),
   );
   return { ok: true };

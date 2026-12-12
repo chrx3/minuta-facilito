@@ -166,8 +166,9 @@ export const handler = async (input: Input) => {
     transcript: JSON.stringify({ speakers: minuta.speakers, turns: minuta.transcript }),
   });
 
+  // Tasks are only proposed: the user reviews them on the meeting page before they reach the board.
   for (const task of minuta.tasks ?? []) {
-    const { data: created, errors } = await client.models.Task.create({
+    const { errors } = await client.models.Task.create({
       owner,
       projectId: meeting.projectId,
       meetingId,
@@ -175,19 +176,10 @@ export const handler = async (input: Input) => {
       details: task.details,
       assignee: task.assignee ?? undefined,
       dueDate: task.dueDate && /^\d{4}-\d{2}-\d{2}$/.test(task.dueDate) ? task.dueDate : undefined,
-      status: 'TODO',
+      status: 'PROPOSED',
       source: 'MEETING',
     });
     if (errors) console.error('Task.create failed', JSON.stringify(errors));
-    if (created) {
-      await client.models.Activity.create({
-        owner,
-        taskId: created.id,
-        actorType: 'SYSTEM',
-        actorName: 'Minuta Facilito',
-        action: `Creada desde la reunión "${meeting.title}"`,
-      });
-    }
   }
   return { ok: true, tasks: minuta.tasks?.length ?? 0 };
 };

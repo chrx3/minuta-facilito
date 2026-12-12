@@ -1,58 +1,37 @@
 import { useEffect, useState } from 'react'
-import { CalendarDays, ChevronDown, ChevronLeft, CircleCheck, FileQuestion, FileText, Gavel, ListChecks, LoaderCircle, MessageSquareText, Timer, TriangleAlert } from 'lucide-react'
+import { Bot, CalendarDays, ChevronLeft, CircleCheck, FileQuestion, FileText, FolderKanban, Gavel, LoaderCircle, Timer, TriangleAlert } from 'lucide-react'
 import { motion } from 'motion/react'
 import { client, type Meeting, type Task } from '../lib/client'
-import { dueInfo, formatDateTime } from '../lib/format'
+import { formatDateTime } from '../lib/format'
 import { itemVariants } from '../lib/motion'
-import { statusOf } from '../lib/tasks'
+import { ChatPanel } from './ChatPanel'
+import { MeetingPlayer, type Transcript } from './MeetingPlayer'
+import { ProposedTasks } from './ProposedTasks'
 import { EmptyState } from './ui/EmptyState'
 import { ErrorState } from './ui/ErrorState'
 import { Skeleton, SkeletonGroup } from './ui/Skeleton'
-import { MeetingStatusBadge, TaskStatusBadge } from './ui/StatusBadges'
-
-type Transcript = {
-  speakers?: { label: string; probableName: string | null }[]
-  turns?: { time: string; speaker: string; text: string }[]
-}
+import { MeetingStatusBadge } from './ui/StatusBadges'
 
 function parseJson<T>(value: unknown, fallback: T): T {
   if (typeof value !== 'string') return (value as T) ?? fallback
   try {
-    return JSON.parse(value) as T
+    const parsed = JSON.parse(value)
+    // a.json() fields may come back JSON-encoded twice.
+    return (typeof parsed === 'string' ? JSON.parse(parsed) : parsed) as T
   } catch {
     return fallback
   }
 }
 
-function TranscriptPanel({ transcript, speakerName }: { transcript: Transcript; speakerName: Map<string, string> }) {
-  const [open, setOpen] = useState(false)
-  const turns = transcript.turns ?? []
-  return (
-    <div className="card transcript">
-      <button className="accordion-trigger" aria-expanded={open} aria-controls="transcript-panel" onClick={() => setOpen((v) => !v)}>
-        <h3><MessageSquareText className="icon" size={18} aria-hidden="true" />Transcripción <span className="count num">{turns.length}</span></h3>
-        <ChevronDown className="icon accordion-chevron" size={18} aria-hidden="true" />
-      </button>
-      <div id="transcript-panel" className="accordion-panel" data-open={open} role="region" aria-label="Transcripción de la reunión">
-        <div className="accordion-inner">
-          {open && (
-            <ol className="turns">
-              {turns.map((turn, i) => (
-                <li key={i} className="turn">
-                  <span className="meta turn-time num">{turn.time}</span>
-                  <span><strong className="turn-speaker">{speakerName.get(turn.speaker) ?? turn.speaker}:</strong> {turn.text}</span>
-                </li>
-              ))}
-            </ol>
-          )}
-        </div>
-      </div>
-    </div>
-  )
-}
+const MEETING_SUGGESTIONS = [
+  '¿Qué me comprometí a hacer yo?',
+  'Resume las decisiones en tres puntos',
+  'Asigna las propuestas sin responsable a mí',
+]
 
-export function MeetingView({ meetingId, onBack }: { meetingId: string; onBack: () => void }) {
+export function MeetingView({ meetingId, onBack, onOpenBoard }: { meetingId: string; onBack: () => void; onOpenBoard: () => void }) {
   const [meeting, setMeeting] = useState<Meeting | null>(null)
+  const [projectName, setProjectName] = useState<string | null>(null)
   const [loaded, setLoaded] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
@@ -67,6 +46,7 @@ export function MeetingView({ meetingId, onBack }: { meetingId: string; onBack: 
       },
       error: onError,
     })
+    // Live: proposals edited by the agent or approved here update at once.
     const taskSub = client.models.Task.observeQuery({ filter: { meetingId: { eq: meetingId } } }).subscribe({
       next: ({ items }) => setTasks([...items]),
       error: onError,
@@ -76,6 +56,12 @@ export function MeetingView({ meetingId, onBack }: { meetingId: string; onBack: 
       taskSub.unsubscribe()
     }
   }, [meetingId, attempt])
+
+  const projectId = meeting?.projectId
+  useEffect(() => {
+    if (!projectId) return
+    client.models.Project.get({ id: projectId }).then(({ data }) => setProjectName(data?.name ?? null), () => setProjectName(null))
+  }, [projectId])
 
   const back = <button className="link back" onClick={onBack}><ChevronLeft className="icon" size={16} aria-hidden="true" />Volver al proyecto</button>
 
@@ -118,9 +104,9 @@ export function MeetingView({ meetingId, onBack }: { meetingId: string; onBack: 
   }
 
   const transcript = parseJson<Transcript>(meeting.transcript, {})
-  const speakerName = new Map((transcript.speakers ?? []).map((s) => [s.label, s.probableName ?? s.label]))
   const decisions = (meeting.decisions ?? []).filter(Boolean)
-  const hasContent = Boolean(meeting.summary) || decisions.length > 0 || tasks.length > 0
+  const done = meeting.status === 'DONE'
+  const meetingDate = meeting.startedAt ?? meeting.createdAt
 
   return (
     <section className="meeting">
@@ -129,7 +115,8 @@ export function MeetingView({ meetingId, onBack }: { meetingId: string; onBack: 
         <div>
           <h2>{meeting.title}</h2>
           <p className="meta meeting-meta">
-            <span><CalendarDays className="icon" size={14} aria-hidden="true" />{formatDateTime(meeting.startedAt ?? meeting.createdAt)}</span>
+            {projectName && <span><FolderKanban className="icon" size={14} aria-hidden="true" />{projectName}</span>}
+            <span><CalendarDays className="icon" size={14} aria-hidden="true" />{formatDateTime(meetingDate)}</span>
             {meeting.durationSec ? <span className="num"><Timer className="icon" size={14} aria-hidden="true" />{Math.max(1, Math.round(meeting.durationSec / 60))} min</span> : null}
             <MeetingStatusBadge status={meeting.status} />
           </p>
@@ -153,49 +140,63 @@ export function MeetingView({ meetingId, onBack }: { meetingId: string; onBack: 
         </div>
       )}
 
-      {meeting.status === 'DONE' && !hasContent && (
-        <EmptyState icon={FileText} title="La minuta quedó vacía">No detectamos resumen, decisiones ni tareas en esta reunión.</EmptyState>
-      )}
+      <div className={done ? 'meeting-layout' : undefined}>
+        <div className="meeting-grid">
+          {done && !meeting.summary && decisions.length === 0 && tasks.length === 0 && (
+            <EmptyState icon={FileText} title="La minuta quedó vacía">No detectamos resumen, decisiones ni tareas en esta reunión.</EmptyState>
+          )}
 
-      <div className="meeting-grid">
-        {meeting.summary && (
-          <motion.div className="card meeting-card" custom={0} variants={itemVariants} initial="initial" animate="animate">
-            <h3><FileText className="icon" size={18} aria-hidden="true" />Resumen</h3>
-            <p className="prose">{meeting.summary}</p>
-          </motion.div>
+          {meeting.summary && (
+            <motion.div className="card meeting-card" custom={0} variants={itemVariants} initial="initial" animate="animate">
+              <h3><FileText className="icon" size={18} aria-hidden="true" />Resumen</h3>
+              <p className="prose">{meeting.summary}</p>
+            </motion.div>
+          )}
+
+          {decisions.length > 0 && (
+            <motion.div className="card meeting-card" custom={1} variants={itemVariants} initial="initial" animate="animate">
+              <h3><Gavel className="icon" size={18} aria-hidden="true" />Decisiones</h3>
+              <ul className="decisions">
+                {decisions.map((d, i) => (
+                  <li key={i}><CircleCheck className="icon" size={17} aria-hidden="true" /><span>{d}</span></li>
+                ))}
+              </ul>
+            </motion.div>
+          )}
+
+          {done && (
+            <motion.div custom={2} variants={itemVariants} initial="initial" animate="animate">
+              <ProposedTasks meetingTitle={meeting.title} tasks={tasks} onOpenBoard={onOpenBoard} />
+            </motion.div>
+          )}
+
+          {meeting.status !== 'RECORDING' && (
+            <motion.div custom={3} variants={itemVariants} initial="initial" animate="animate">
+              <MeetingPlayer meetingId={meeting.id} meetingDate={meetingDate} transcript={transcript} />
+            </motion.div>
+          )}
+        </div>
+
+        {done && (
+          <aside className="card meeting-agent" aria-label="Agente de la reunión">
+            <div className="meeting-agent-head">
+              <span className="row-tile" aria-hidden="true"><Bot className="icon" size={18} /></span>
+              <div>
+                <h3>Agente de la reunión</h3>
+                <p className="meta">Pregúntale por lo que se habló o pídele que ajuste las propuestas.</p>
+              </div>
+            </div>
+            <div className="chat meeting-chat">
+              <ChatPanel
+                conversationId={`meeting-${meeting.id}`}
+                meetingId={meeting.id}
+                suggestions={MEETING_SUGGESTIONS}
+                placeholder="Escribe o dicta… (Enter envía)"
+                contained
+              />
+            </div>
+          </aside>
         )}
-
-        {decisions.length > 0 && (
-          <motion.div className="card meeting-card" custom={1} variants={itemVariants} initial="initial" animate="animate">
-            <h3><Gavel className="icon" size={18} aria-hidden="true" />Decisiones</h3>
-            <ul className="decisions">
-              {decisions.map((d, i) => (
-                <li key={i}><CircleCheck className="icon" size={17} aria-hidden="true" /><span>{d}</span></li>
-              ))}
-            </ul>
-          </motion.div>
-        )}
-
-        {tasks.length > 0 && (
-          <motion.div className="card meeting-card" custom={2} variants={itemVariants} initial="initial" animate="animate">
-            <h3><ListChecks className="icon" size={18} aria-hidden="true" />Tareas <span className="count num">{tasks.length}</span></h3>
-            <ul className="task-list">
-              {tasks.map((t) => {
-                const due = t.dueDate ? dueInfo(t.dueDate, statusOf(t) === 'DONE') : null
-                return (
-                  <li key={t.id}>
-                    <TaskStatusBadge status={statusOf(t)} />
-                    <strong className="task-list-title">{t.title}</strong>
-                    {t.assignee && <span className="meta">{t.assignee}</span>}
-                    {due && <span className={`due due-${due.tone}`} title={due.full}><CalendarDays className="icon" size={13} aria-hidden="true" />{due.label}</span>}
-                  </li>
-                )
-              })}
-            </ul>
-          </motion.div>
-        )}
-
-        {(transcript.turns?.length ?? 0) > 0 && <TranscriptPanel transcript={transcript} speakerName={speakerName} />}
       </div>
     </section>
   )

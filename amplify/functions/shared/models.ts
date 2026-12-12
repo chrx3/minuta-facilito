@@ -17,3 +17,7 @@ export type Track = 'mic' | 'sys';
 
 export type Segment = { startMs: number; track: Track; text: string };
 export const MAX_CHAT_MESSAGES_PER_DAY = 60;
+
+// Voice dictation to the assistant: one clip per question, transcribed with TRANSCRIBE_MODEL_ID.
+export const MAX_VOICE_NOTES_PER_DAY = 40;
+export const MAX_VOICE_NOTE_SECONDS = 60;

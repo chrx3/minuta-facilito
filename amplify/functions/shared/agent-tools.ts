@@ -42,18 +42,27 @@ type Args = Record<string, unknown>;
 
 export class ToolError extends Error {}
 
-const STATUSES: TaskStatus[] = ['TODO', 'IN_PROGRESS', 'DONE'];
-const STATUS_LABEL: Record<TaskStatus, string> = { TODO: 'Pendiente', IN_PROGRESS: 'En progreso', DONE: 'Hecho' };
+// PROPOSED tasks came out of a meeting (or an agent) and wait for the user's review on the meeting page:
+// they are not on the board until approved (moved to another status) and can be discarded (deleted).
+const STATUSES: TaskStatus[] = ['PROPOSED', 'TODO', 'IN_PROGRESS', 'DONE'];
+const STATUS_LABEL: Record<TaskStatus, string> = {
+  PROPOSED: 'Propuesta',
+  TODO: 'Pendiente',
+  IN_PROGRESS: 'En progreso',
+  DONE: 'Hecho',
+};
 const MAX_RESULTS = 100;
 
 const taskStatusSchema = {
   type: 'string',
   enum: STATUSES,
-  description: 'TODO = pendiente, IN_PROGRESS = en progreso, DONE = hecha',
+  description:
+    'PROPOSED = propuesta de una reunión, aún fuera del tablero; TODO = pendiente, IN_PROGRESS = en progreso, DONE = hecha',
 };
 const dateSchema = { type: 'string', description: 'Fecha AAAA-MM-DD' };
 const readOnly = { readOnlyHint: true, openWorldHint: false };
 const write = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
+const destructive = { readOnlyHint: false, destructiveHint: true, openWorldHint: false };
 
 type ToolDefinition = {
   name: string;
@@ -67,7 +76,7 @@ export const TOOLS: ToolDefinition[] = [
   {
     name: 'listar_proyectos',
     title: 'Listar proyectos',
-    description: 'Lista los proyectos del usuario con el conteo de tareas por estado.',
+    description: 'Lista los proyectos del usuario con el conteo de tareas por estado (y de tareas propuestas sin revisar).',
     inputSchema: { type: 'object', properties: {} },
     annotations: readOnly,
   },
@@ -81,7 +90,8 @@ export const TOOLS: ToolDefinition[] = [
   {
     name: 'ver_reunion',
     title: 'Ver reunión',
-    description: 'Devuelve el resumen, las decisiones y las tareas de una reunión; la transcripción solo si se pide.',
+    description:
+      'Devuelve el resumen, las decisiones y las tareas de una reunión: las que ya están en el tablero y las propuestas (estado PROPOSED) que esperan revisión. La transcripción solo si se pide.',
     inputSchema: {
       type: 'object',
       required: ['reunionId'],
@@ -104,13 +114,15 @@ export const TOOLS: ToolDefinition[] = [
   {
     name: 'listar_tareas',
     title: 'Listar tareas',
-    description: 'Lista tareas del tablero del usuario. Todos los filtros son opcionales.',
+    description:
+      'Lista tareas del tablero del usuario. Todos los filtros son opcionales. No incluye las tareas propuestas (PROPOSED) salvo que se filtre por estado PROPOSED, por reunionId o con incluirPropuestas.',
     inputSchema: {
       type: 'object',
       properties: {
         proyectoId: { type: 'string' },
-        reunionId: { type: 'string' },
+        reunionId: { type: 'string', description: 'Con este filtro también se listan las propuestas de esa reunión' },
         estado: taskStatusSchema,
+        incluirPropuestas: { type: 'boolean', description: 'Incluir tareas propuestas que aún no están en el tablero' },
         responsable: { type: 'string', description: 'Parte del nombre del responsable' },
         texto: { type: 'string', description: 'Texto a buscar en el título o los detalles' },
       },
@@ -127,12 +139,14 @@ export const TOOLS: ToolDefinition[] = [
   {
     name: 'crear_tarea',
     title: 'Crear tarea',
-    description: 'Crea una tarea en un proyecto. Aparece al instante en el tablero del usuario.',
+    description:
+      'Crea una tarea en un proyecto. Aparece al instante en el tablero del usuario. Con estado PROPOSED (requiere reunionId) queda como propuesta en la página de esa reunión, fuera del tablero, hasta que el usuario la apruebe.',
     inputSchema: {
       type: 'object',
-      required: ['proyectoId', 'titulo'],
+      required: ['titulo'],
       properties: {
-        proyectoId: { type: 'string' },
+        proyectoId: { type: 'string', description: 'Obligatorio salvo que se indique reunionId (se usa el proyecto de la reunión)' },
+        reunionId: { type: 'string', description: 'Reunión de la que sale la tarea' },
         titulo: { type: 'string', description: 'Acción concreta, empieza con un verbo' },
         detalles: { type: 'string' },
         responsable: { type: 'string' },
@@ -147,7 +161,7 @@ export const TOOLS: ToolDefinition[] = [
     name: 'actualizar_tarea',
     title: 'Actualizar tarea',
     description:
-      'Cambia el estado u otros campos de una tarea y deja una nota de avance. El tablero del usuario se actualiza en tiempo real.',
+      'Cambia el estado u otros campos de una tarea y deja una nota de avance. El tablero del usuario se actualiza en tiempo real. Para aprobar una propuesta (PROPOSED) muévela a TODO: pasa al tablero. Una tarea del tablero no puede volver a ser propuesta.',
     inputSchema: {
       type: 'object',
       required: ['tareaId'],
@@ -174,6 +188,14 @@ export const TOOLS: ToolDefinition[] = [
     },
     annotations: write,
   },
+  {
+    name: 'descartar_tarea',
+    title: 'Descartar propuesta',
+    description:
+      'Borra una tarea propuesta (estado PROPOSED) que el usuario no quiere en su tablero. Solo funciona con propuestas: las tareas del tablero no se pueden borrar.',
+    inputSchema: { type: 'object', required: ['tareaId'], properties: { tareaId: { type: 'string' } } },
+    annotations: destructive,
+  },
 ];
 
 // --- argument helpers ---
@@ -194,7 +216,7 @@ function text(args: Args, key: string, { required = false, max = 2000 } = {}) {
 function status(args: Args) {
   const value = text(args, 'estado', { max: 20 });
   if (value === undefined) return undefined;
-  if (!STATUSES.includes(value as TaskStatus)) throw new ToolError('estado debe ser TODO, IN_PROGRESS o DONE');
+  if (!STATUSES.includes(value as TaskStatus)) throw new ToolError('estado debe ser PROPOSED, TODO, IN_PROGRESS o DONE');
   return value as TaskStatus;
 }
 
@@ -273,6 +295,10 @@ async function getTask(principal: Principal, id: string) {
   return data;
 }
 
+function isProposal(task: Task) {
+  return task.status === 'PROPOSED';
+}
+
 function taskSummary(task: Task, projectName?: string) {
   return {
     id: task.id,
@@ -310,7 +336,7 @@ async function listarProyectos(principal: Principal) {
       id: p.id,
       nombre: p.name,
       descripcion: p.description ?? null,
-      tareas: { pendientes: count('TODO'), enProgreso: count('IN_PROGRESS'), hechas: count('DONE') },
+      tareas: { pendientes: count('TODO'), enProgreso: count('IN_PROGRESS'), hechas: count('DONE'), propuestas: count('PROPOSED') },
     };
   });
 }
@@ -359,7 +385,8 @@ async function verReunion(args: Args, principal: Principal) {
     proyecto: project?.name ?? null,
     resumen: meeting.summary ?? null,
     decisiones: (meeting.decisions ?? []).filter(Boolean),
-    tareas: tasks.map((t) => taskSummary(t)),
+    tareas: tasks.filter((t) => !isProposal(t)).map((t) => taskSummary(t)),
+    tareasPropuestas: tasks.filter(isProposal).map((t) => ({ ...taskSummary(t), detalles: t.details ?? null })),
     ...(args.incluirTranscripcion === true ? { transcripcion: transcriptLines(meeting.transcript) } : {}),
   };
 }
@@ -411,11 +438,13 @@ async function listarTareas(args: Args, principal: Principal) {
   const wantedStatus = status(args);
   const assignee = text(args, 'responsable', { max: 100 });
   const search = text(args, 'texto', { max: 200 });
+  const withProposals = args.incluirPropuestas === true || wantedStatus === 'PROPOSED' || Boolean(meetingId);
 
   const [projects, tasks] = await Promise.all([listProjects(principal), listTasks(principal, { projectId, meetingId })]);
   const projectName = new Map(projects.map((p) => [p.id, p.name]));
   const order = (t: Task) => STATUSES.indexOf(t.status ?? 'TODO');
   const filtered = tasks
+    .filter((t) => withProposals || !isProposal(t))
     .filter((t) => !wantedStatus || (t.status ?? 'TODO') === wantedStatus)
     .filter((t) => !assignee || normalize(t.assignee ?? '').includes(normalize(assignee)))
     .filter((t) => !search || normalize(`${t.title}\n${t.details ?? ''}`).includes(normalize(search)))
@@ -446,22 +475,30 @@ async function verTarea(args: Args, principal: Principal) {
 }
 
 async function crearTarea(args: Args, principal: Principal) {
-  const project = await getProject(principal, text(args, 'proyectoId', { required: true, max: 100 })!);
+  const meetingId = text(args, 'reunionId', { max: 100 });
+  const meeting = meetingId ? await getMeeting(principal, meetingId) : null;
+  const projectId = text(args, 'proyectoId', { max: 100 }) ?? meeting?.projectId;
+  if (!projectId) throw new ToolError('Falta el parámetro proyectoId');
+  const project = await getProject(principal, projectId);
+  if (meeting && meeting.projectId !== project.id) throw new ToolError('La reunión no pertenece a ese proyecto');
+  const wantedStatus = status(args) ?? 'TODO';
+  if (wantedStatus === 'PROPOSED' && !meeting) throw new ToolError('Una tarea propuesta necesita reunionId');
   const note = text(args, 'nota', { max: 500 });
   const { data: task, errors } = await client.models.Task.create({
     owner: principal.ownerKey,
     projectId: project.id,
+    meetingId: meeting?.id,
     title: text(args, 'titulo', { required: true, max: 200 })!,
     details: text(args, 'detalles'),
     assignee: text(args, 'responsable', { max: 100 }),
     dueDate: date(args, 'fechaLimite'),
-    status: status(args) ?? 'TODO',
+    status: wantedStatus,
     source: 'AGENT',
     lastNote: note,
     lastNoteBy: note ? principal.agentName : undefined,
   });
   if (errors || !task) throw new Error(`Task.create failed: ${JSON.stringify(errors)}`);
-  await recordActivity(principal, task.id, 'Creó la tarea', note);
+  await recordActivity(principal, task.id, wantedStatus === 'PROPOSED' ? 'Propuso la tarea' : 'Creó la tarea', note);
   return { creada: taskSummary(task, project.name) };
 }
 
@@ -475,9 +512,14 @@ async function actualizarTarea(args: Args, principal: Principal) {
     dueDate: date(args, 'fechaLimite'),
   };
   const note = text(args, 'nota', { max: 500 });
+  const approving = isProposal(task) && changes.status !== undefined && changes.status !== 'PROPOSED';
+  if (!isProposal(task) && changes.status === 'PROPOSED') {
+    throw new ToolError('Una tarea del tablero no puede volver a ser propuesta');
+  }
 
   const actions: string[] = [];
-  if (changes.status && changes.status !== (task.status ?? 'TODO')) actions.push(`Movió la tarea a ${STATUS_LABEL[changes.status]}`);
+  if (approving) actions.push(`Aprobó la propuesta y la agregó al tablero en ${STATUS_LABEL[changes.status!]}`);
+  else if (changes.status && changes.status !== (task.status ?? 'TODO')) actions.push(`Movió la tarea a ${STATUS_LABEL[changes.status]}`);
   if (changes.title && changes.title !== task.title) actions.push('Cambió el título');
   if (changes.details && changes.details !== task.details) actions.push('Actualizó los detalles');
   if (changes.assignee && changes.assignee !== task.assignee) actions.push(`Asignó a ${changes.assignee}`);
@@ -488,6 +530,8 @@ async function actualizarTarea(args: Args, principal: Principal) {
     id: task.id,
     ...Object.fromEntries(Object.entries(changes).filter(([, value]) => value !== undefined)),
     ...(note ? { lastNote: note, lastNoteBy: principal.agentName } : {}),
+    // An approved proposal joins the end of its column, like a task moved with "Mover a…".
+    ...(approving ? { sortOrder: Date.now() } : {}),
   });
   if (errors || !updated) throw new Error(`Task.update failed: ${JSON.stringify(errors)}`);
   await recordActivity(principal, task.id, actions.join('; ') || 'Agregó una nota', note);
@@ -501,6 +545,18 @@ async function comentarTarea(args: Args, principal: Principal) {
   if (errors) throw new Error(`Task.update failed: ${JSON.stringify(errors)}`);
   await recordActivity(principal, task.id, 'Agregó una nota', note);
   return { ok: true, tareaId: task.id };
+}
+
+async function descartarTarea(args: Args, principal: Principal) {
+  const task = await getTask(principal, text(args, 'tareaId', { required: true, max: 100 })!);
+  if (!isProposal(task)) throw new ToolError('Solo se pueden descartar tareas propuestas; esta ya está en el tablero');
+  const activity = await collect((nextToken) =>
+    client.models.Activity.list({ filter: { ...ownerFilter(principal), taskId: { eq: task.id } }, limit: 1000, nextToken }),
+  );
+  await Promise.all(activity.map((a) => client.models.Activity.delete({ id: a.id })));
+  const { errors } = await client.models.Task.delete({ id: task.id });
+  if (errors) throw new Error(`Task.delete failed: ${JSON.stringify(errors)}`);
+  return { descartada: { id: task.id, titulo: task.title } };
 }
 
 export async function callTool(name: string, args: Args, principal: Principal): Promise<unknown> {
@@ -523,6 +579,8 @@ export async function callTool(name: string, args: Args, principal: Principal): 
       return actualizarTarea(args, principal);
     case 'comentar_tarea':
       return comentarTarea(args, principal);
+    case 'descartar_tarea':
+      return descartarTarea(args, principal);
     default:
       throw new ToolError(`Herramienta desconocida: ${name}`);
   }

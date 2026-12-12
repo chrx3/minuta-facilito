@@ -189,6 +189,8 @@ export function BoardView({ onGoToProjects }: { onGoToProjects?: () => void }) {
   const reduceMotion = useReducedMotion()
   // Same arrangement as dragColumns, readable by collision detection and the keyboard right after it changes.
   const columnsRef = useRef<Columns | null>(null)
+  // dnd-kit reports the starting slot right after lifting; announcing it would replace «Levantaste…».
+  const skipFirstOverAnnouncement = useRef(false)
   const previousTasks = useRef<Map<string, Task> | null>(null)
   const syncedOnce = useRef(false)
   const ownMoves = useRef(new Map<string, { status: TaskStatus; at: number }>())
@@ -375,6 +377,7 @@ export function BoardView({ onGoToProjects }: { onGoToProjects?: () => void }) {
     setOrigin(status ? { status, index: arranged[status].indexOf(id) } : null)
     setActiveId(id)
     setArrangement(arranged)
+    skipFirstOverAnnouncement.current = true
   }
 
   // Crossing into another column moves the card there right away so that column opens a slot for it.
@@ -443,6 +446,8 @@ export function BoardView({ onGoToProjects }: { onGoToProjects?: () => void }) {
     const stepColumn = event.code === 'ArrowRight' ? 1 : event.code === 'ArrowLeft' ? -1 : 0
     const stepCard = event.code === 'ArrowDown' ? 1 : event.code === 'ArrowUp' ? -1 : 0
     if (!arranged || !collisionRect || (stepColumn === 0 && stepCard === 0)) return undefined
+    // dnd-kit only scrolls (without cancelling the key) when the target is off screen; the browser would then scroll too.
+    event.preventDefault()
     const id = String(active)
     const status = statusContaining(arranged, id)
     if (!status) return undefined
@@ -475,7 +480,7 @@ export function BoardView({ onGoToProjects }: { onGoToProjects?: () => void }) {
   const sensors = useSensors(
     useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 220, tolerance: 8 } }),
-    useSensor(KeyboardSensor, { coordinateGetter }),
+    useSensor(KeyboardSensor, { coordinateGetter, scrollBehavior: 'instant' }),
   )
 
   const titleOf = (id: string | number) => displayTasks.find((t) => t.id === id)?.title ?? 'tarea'
@@ -489,6 +494,10 @@ export function BoardView({ onGoToProjects }: { onGoToProjects?: () => void }) {
     },
     onDragOver: ({ active, over }) => {
       const arranged = columnsRef.current
+      if (skipFirstOverAnnouncement.current) {
+        skipFirstOverAnnouncement.current = false
+        return undefined
+      }
       if (!over) return 'Fuera de las columnas.'
       const placement = arranged && placementOver(arranged, String(active.id), String(over.id), isBelow(active, over))
       return arranged && placement ? `Sobre ${slotLabel(placement.status, placement.index, arranged)}.` : undefined

@@ -53,3 +53,10 @@
   .nav-pill { border-radius: 14px; background: var(--accent-soft); box-shadow: none; }
   .nav-item.active { color: var(--accent-text); }
 }
+
+/* Recording is the main action, so it lives in the top bar on every screen */
+.record-cta { min-height: 34px; padding: 6px 14px; border-radius: 999px; margin-right: 4px; }
+@media (max-width: 720px) {
+  .record-cta { width: 34px; padding: 0; }
+  .record-cta-label { display: none; }
+}

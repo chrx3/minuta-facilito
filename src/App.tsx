@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useAuthenticator } from '@aws-amplify/ui-react'
-import { Bot, FolderKanban, LayoutGrid, LogOut, Sparkles, User } from 'lucide-react'
+import { Bot, FolderKanban, LayoutGrid, LogOut, Mic, Sparkles, User } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { viewVariants } from './lib/motion'
 import { initialOf } from './lib/format'
@@ -13,12 +13,14 @@ import { ProjectView } from './components/ProjectView'
 import { MeetingView } from './components/MeetingView'
 import { AgentsView } from './components/AgentsView'
 import { ChatView } from './components/ChatView'
+import { RecordView } from './components/RecordView'
 
 type Route =
   | { name: 'board' }
   | { name: 'projects' }
   | { name: 'agents' }
   | { name: 'chat' }
+  | { name: 'record' }
   | { name: 'project'; projectId: string }
   | { name: 'meeting'; projectId: string; meetingId: string }
 
@@ -58,6 +60,10 @@ export default function App() {
         <span className="brand"><BrandMark size={28} />Minuta Facilito</span>
         <AppNav items={navItems} />
         <span className="user">
+          <button className="record-cta" onClick={() => setRoute({ name: 'record' })} aria-label="Grabar reunión">
+            <Mic className="icon" size={16} aria-hidden="true" />
+            <span className="record-cta-label">Grabar reunión</span>
+          </button>
           <span className="avatar" aria-hidden="true">{loginId ? initialOf(loginId) : <User className="icon" size={16} />}</span>
           <span className="user-email">{loginId}</span>
           <button className="icon-btn" onClick={signOut} aria-label="Salir" title="Salir">
@@ -70,6 +76,9 @@ export default function App() {
           <motion.div key={viewKey} variants={viewVariants} initial="initial" animate="animate" exit="exit">
             {route.name === 'board' && <BoardView onGoToProjects={() => setRoute({ name: 'projects' })} />}
             {route.name === 'chat' && <ChatView />}
+            {route.name === 'record' && (
+              <RecordView onCreated={(projectId, meetingId) => setRoute({ name: 'meeting', projectId, meetingId })} />
+            )}
             {route.name === 'agents' && <AgentsView />}
             {route.name === 'projects' && <ProjectsView onOpen={(projectId) => setRoute({ name: 'project', projectId })} />}
             {route.name === 'project' && (

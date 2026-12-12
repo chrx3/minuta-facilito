@@ -77,21 +77,23 @@
 > **Marco (voz 3):** «Sí, me encargo yo de corregir el eje Y del gráfico, y lo dejo listo para el miércoles.»
 > **Lucía:** «Gracias, Marco. Sofía, ¿la leyenda?»
 > **Sofía (voz 4):** «Yo rediseño la leyenda y la paleta de alertas, y lo entrego el viernes.»
-> **Lucía:** «Perfecto. Yo envío el prototipo a la municipalidad y hacemos la prueba con los tres sensores el lunes. ¿Algo más?»
+> **Lucía:** «Perfecto. Yo envío el prototipo a la municipalidad el lunes, y ese mismo día hacemos la prueba con los tres sensores. ¿Algo más?»
 > **Marco (voz 5):** «Nada más por mi parte. Gracias, Lucía, nos vemos el lunes en la prueba.»
 > **Lucía:** «Gracias a los dos, cerramos.»
 
 Lucía nombra a cada persona antes de que hable a propósito: la minuta usa esos nombres para asignar responsables.
 
+**Ensayo verificado (2026-12-12):** este mismo guion, con tu voz reemplazada por una voz sintética, pasó por el pipeline real del sandbox. Se separaron los 11 turnos y la minuta estuvo lista en unos 30 s, con 4 tareas: Marco, corregir el eje Y (miércoles); Sofía, la leyenda (viernes); y tú, el prototipo y la prueba (lunes). Las fechas se calculan desde el día en que grabes. Las tuyas salen como «Yo»: es lo esperado, porque tu pista es el micrófono.
+
 **Locución al cortar:** «…y listo. Ya se está transcribiendo. Volvemos con la minuta:»
 
 ## 2:40–2:55 · La minuta (15 s)
 
-**En pantalla:** la reunión con resumen, decisiones, tareas y un trozo de la transcripción con «Yo» y «Ellos». Resalta con el cursor las tres tareas: Marco/miércoles, Sofía/viernes y Lucía/lunes.
+**En pantalla:** la reunión con resumen, decisiones, tareas y un trozo de la transcripción con «Yo» y «Ellos». Resalta con el cursor las tareas: Marco/miércoles, Sofía/viernes y las dos tuyas del lunes (enviar el prototipo y la prueba con los sensores).
 
 **Locución:**
 
-> «Resumen, decisiones y la transcripción con quién dijo qué. Y tres tareas, con responsable y fecha, sacadas de la conversación.»
+> «Resumen, decisiones y la transcripción con quién dijo qué. Y las tareas, con responsable y fecha, sacadas de la conversación.»
 
 ## 2:55–3:35 · Claude Code toma una tarea por MCP (40 s)
 

@@ -221,6 +221,15 @@ export function supportsSystemAudio() {
   return /Chrome|Edg\//.test(ua) && !/Firefox|FxiOS/.test(ua) && 'getDisplayMedia' in navigator.mediaDevices
 }
 
+/**
+ * Phones and tablets: no screen capture and a touch (coarse) pointer. There the others can only be recorded
+ * by the device's own microphone, which is what in-person meetings need anyway.
+ */
+export function isMobileRecorder() {
+  const canCaptureScreen = !!navigator.mediaDevices && 'getDisplayMedia' in navigator.mediaDevices
+  return !canCaptureScreen && window.matchMedia('(pointer: coarse)').matches
+}
+
 /** Where the "Ellos" track comes from: a shared tab/screen (Chrome, Edge) or an audio input such as a virtual loopback device (any browser). */
 export type SystemSource = { kind: 'display' } | { kind: 'device'; deviceId: string } | null
 
@@ -249,7 +258,12 @@ type RecorderEvents = {
   onChunk: (chunk: Chunk) => void
   onLevel: (track: Track, level: number) => void
   onSystemAudioLost: () => void
+  /** The microphone delivered no audio for gapMs (the browser suspended the page): nothing was recorded meanwhile. */
+  onGap?: (gapMs: number) => void
 }
+
+// Audio arrives every few milliseconds while the page runs; a longer silence from the tap means a suspension.
+const GAP_MS = 2000
 
 /** Records the microphone ("Yo") and, optionally, the other participants ("Ellos") as separate 16 kHz mono speech segments. */
 export class MeetingRecorder {
@@ -314,6 +328,7 @@ export class MeetingRecorder {
     const ctx = this.ctx!
     const source = ctx.createMediaStreamSource(stream)
     const node = new AudioWorkletNode(ctx, 'tap')
+    let lastAudioAt = 0
     const segmenter = new SpeechSegmenter(ctx.sampleRate, (startMs, samples) => {
       const resampled = resample(samples, ctx.sampleRate)
       if (!isSilent(resampled)) this.merger.add(track, startMs, resampled)
@@ -321,6 +336,9 @@ export class MeetingRecorder {
     this.segmenters.set(track, segmenter)
 
     node.port.onmessage = (e: MessageEvent<Float32Array>) => {
+      const now = performance.now()
+      if (track === 'mic' && lastAudioAt && now - lastAudioAt > GAP_MS) this.events.onGap?.(now - lastAudioAt)
+      lastAudioAt = now
       segmenter.push(e.data)
       let peak = 0
       for (const v of e.data) peak = Math.max(peak, Math.abs(v))
@@ -331,6 +349,11 @@ export class MeetingRecorder {
       source.disconnect()
       node.disconnect()
     })
+  }
+
+  /** Mobile browsers may suspend audio while the page is hidden; call when it is visible again. */
+  async resume() {
+    if (this.ctx && this.ctx.state !== 'running' && this.ctx.state !== 'closed') await this.ctx.resume().catch(() => {})
   }
 
   async stop() {

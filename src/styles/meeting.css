@@ -221,3 +221,7 @@
   .proposal { transition: none; }
   .meeting-drawer { transition: none; }
 }
+
+/* Live transcript while the meeting is recorded elsewhere or processed: no player bar above it */
+.meeting-live { position: static; max-height: none; }
+.meeting-live .live-turns { max-height: min(60vh, 560px); }

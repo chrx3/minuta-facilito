@@ -40,10 +40,12 @@ type AudioState = 'loading' | 'ready' | 'missing' | 'expired' | 'error'
  * turn currently being heard. The timeline is the recording's own clock (the silences between
  * blocks are skipped), the same clock the transcript times use.
  */
-export function useMeetingPlayer({ meetingId, meetingDate, transcript }: {
+export function useMeetingPlayer({ meetingId, meetingDate, transcript, status }: {
   meetingId: string
   meetingDate: string
   transcript: Transcript
+  /** The meeting status: the audio is listed again when it changes (a page opened while recording has none yet). */
+  status?: string | null
 }) {
   const [audioState, setAudioState] = useState<AudioState>('loading')
   const [blocks, setBlocks] = useState<Block[]>([])
@@ -71,7 +73,7 @@ export function useMeetingPlayer({ meetingId, meetingDate, transcript }: {
     return () => {
       cancelled = true
     }
-  }, [meetingId, meetingDate, attempt])
+  }, [meetingId, meetingDate, attempt, status])
 
   const speakerName = useMemo(
     () => new Map((transcript.speakers ?? []).map((s) => [s.label, s.probableName ?? s.label])),

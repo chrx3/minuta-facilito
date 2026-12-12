@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import { Bot, CalendarDays, ChevronLeft, CircleCheck, FileQuestion, FileText, FolderKanban, Gavel, LoaderCircle, Timer, TriangleAlert, X } from 'lucide-react'
+import { AudioLines, Bot, CalendarDays, ChevronLeft, CircleCheck, FileQuestion, FileText, FolderKanban, Gavel, LoaderCircle, Mic, Timer, TriangleAlert, X } from 'lucide-react'
 import { motion } from 'motion/react'
 import { client, type Meeting, type Task } from '../lib/client'
 import { formatDateTime } from '../lib/format'
 import { itemVariants } from '../lib/motion'
 import { ChatPanel } from './ChatPanel'
+import { LiveTranscript } from './LiveTranscript'
+import { liveTurns, useLiveSegments } from './useLiveSegments'
 import { MeetingPlayerBar, MeetingTranscript } from './MeetingPlayer'
 import { useMeetingPlayer, type Transcript } from './useMeetingPlayer'
 import { ProposedTasks } from './ProposedTasks'
@@ -126,8 +128,12 @@ function MeetingDetail({ meeting, projectName, tasks, onBack, onOpenBoard }: {
   const decisions = (meeting.decisions ?? []).filter(Boolean)
   const done = meeting.status === 'DONE'
   const meetingDate = meeting.startedAt ?? meeting.createdAt
-  const player = useMeetingPlayer({ meetingId: meeting.id, meetingDate, transcript })
+  const player = useMeetingPlayer({ meetingId: meeting.id, meetingDate, transcript, status: meeting.status })
   const showRecording = meeting.status !== 'RECORDING'
+  // Until the minuta is ready, the transcript column follows the segments transcribed live
+  // (also when the meeting is being recorded on another device, such as the desktop app).
+  const live = meeting.status === 'RECORDING' || meeting.status === 'PROCESSING'
+  const segments = useLiveSegments(live ? meeting.id : null)
 
   function closeAgent() {
     agentTriggerRef.current?.focus({ preventScroll: true })
@@ -215,6 +221,15 @@ function MeetingDetail({ meeting, projectName, tasks, onBack, onOpenBoard }: {
           <span className="indeterminate" aria-hidden="true" />
         </div>
       )}
+      {meeting.status === 'RECORDING' && (
+        <div className="card processing" role="status">
+          <Mic className="icon" size={22} aria-hidden="true" />
+          <div>
+            <strong>Grabando en otro dispositivo</strong>
+            <p className="hint">La conversación aparece abajo a medida que se transcribe.</p>
+          </div>
+        </div>
+      )}
       {meeting.status === 'ERROR' && (
         <div className="card error meeting-error" role="alert">
           <TriangleAlert className="icon" size={20} aria-hidden="true" />
@@ -224,39 +239,51 @@ function MeetingDetail({ meeting, projectName, tasks, onBack, onOpenBoard }: {
 
       {showRecording && <MeetingPlayerBar player={player} />}
 
-      <div className={`meeting-layout${showRecording ? '' : ' is-single'}`}>
-        <div className="meeting-grid meeting-main">
-          {done && !meeting.summary && decisions.length === 0 && tasks.length === 0 && (
-            <EmptyState icon={FileText} title="La minuta quedó vacía">No detectamos resumen, decisiones ni tareas en esta reunión.</EmptyState>
-          )}
-
-          {meeting.summary && (
-            <motion.div className="card meeting-card" custom={0} variants={itemVariants} initial="initial" animate="animate">
-              <h3><FileText className="icon" size={18} aria-hidden="true" />Resumen</h3>
-              <p className="prose">{meeting.summary}</p>
-            </motion.div>
-          )}
-
-          {decisions.length > 0 && (
-            <motion.div className="card meeting-card" custom={1} variants={itemVariants} initial="initial" animate="animate">
-              <h3><Gavel className="icon" size={18} aria-hidden="true" />Decisiones</h3>
-              <ul className="decisions">
-                {decisions.map((d, i) => (
-                  <li key={i}><CircleCheck className="icon" size={17} aria-hidden="true" /><span>{d}</span></li>
-                ))}
-              </ul>
-            </motion.div>
-          )}
-
-          {done && (
-            <motion.div custom={2} variants={itemVariants} initial="initial" animate="animate">
-              <ProposedTasks meetingTitle={meeting.title} tasks={tasks} onOpenBoard={onOpenBoard} />
-            </motion.div>
-          )}
+      {live ? (
+        <div className="meeting-layout is-single">
+          <section className="card meeting-transcript meeting-live" aria-labelledby="meeting-live-title">
+            <div className="player-head">
+              <h3 id="meeting-live-title"><AudioLines className="icon" size={18} aria-hidden="true" />Transcripción en vivo</h3>
+              <p className="meta">Borrador: la versión final llega con la minuta.</p>
+            </div>
+            <LiveTranscript turns={liveTurns(segments)} empty="Los turnos aparecen aquí a medida que se transcriben." />
+          </section>
         </div>
+      ) : (
+        <div className={`meeting-layout${showRecording ? '' : ' is-single'}`}>
+          <div className="meeting-grid meeting-main">
+            {done && !meeting.summary && decisions.length === 0 && tasks.length === 0 && (
+              <EmptyState icon={FileText} title="La minuta quedó vacía">No detectamos resumen, decisiones ni tareas en esta reunión.</EmptyState>
+            )}
 
-        {showRecording && <MeetingTranscript player={player} />}
-      </div>
+            {meeting.summary && (
+              <motion.div className="card meeting-card" custom={0} variants={itemVariants} initial="initial" animate="animate">
+                <h3><FileText className="icon" size={18} aria-hidden="true" />Resumen</h3>
+                <p className="prose">{meeting.summary}</p>
+              </motion.div>
+            )}
+
+            {decisions.length > 0 && (
+              <motion.div className="card meeting-card" custom={1} variants={itemVariants} initial="initial" animate="animate">
+                <h3><Gavel className="icon" size={18} aria-hidden="true" />Decisiones</h3>
+                <ul className="decisions">
+                  {decisions.map((d, i) => (
+                    <li key={i}><CircleCheck className="icon" size={17} aria-hidden="true" /><span>{d}</span></li>
+                  ))}
+                </ul>
+              </motion.div>
+            )}
+
+            {done && (
+              <motion.div custom={2} variants={itemVariants} initial="initial" animate="animate">
+                <ProposedTasks meetingTitle={meeting.title} tasks={tasks} onOpenBoard={onOpenBoard} />
+              </motion.div>
+            )}
+          </div>
+
+          {showRecording && <MeetingTranscript player={player} />}
+        </div>
+      )}
 
       {done && (
         <aside

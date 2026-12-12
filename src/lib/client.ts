@@ -17,3 +17,4 @@ export const TASK_COLUMNS: { status: TaskStatus; label: string }[] = [
   { status: 'IN_PROGRESS', label: 'En progreso' },
   { status: 'DONE', label: 'Hecho' },
 ]
+export type TranscriptSegment = Schema['TranscriptSegment']['type']

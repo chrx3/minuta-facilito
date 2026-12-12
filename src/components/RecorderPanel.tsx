@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { fetchAuthSession } from 'aws-amplify/auth'
 import { uploadData } from 'aws-amplify/storage'
-import { AudioLines, Info, LoaderCircle, Mic, Monitor, Square, TriangleAlert, Upload, Users, type LucideIcon } from 'lucide-react'
+import { AudioLines, Info, LoaderCircle, Mic, Monitor, Smartphone, Square, TriangleAlert, Upload, Users, type LucideIcon } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { client } from '../lib/client'
 import { formatClock } from '../lib/format'
@@ -12,6 +12,7 @@ import {
   MeetingRecorder,
   chunkPath,
   fileToChunks,
+  isMobileRecorder,
   listAudioInputs,
   supportsSystemAudio,
   type AudioInput,
@@ -19,6 +20,8 @@ import {
   type SystemSource,
   type Track,
 } from '../lib/audio'
+import { LiveTranscript } from './LiveTranscript'
+import { liveTurns, useLiveSegments, type SentBlock } from './useLiveSegments'
 
 type Phase = 'idle' | 'recording' | 'uploading' | 'processing'
 
@@ -26,8 +29,10 @@ const SCAN = 'scan'
 const DISPLAY = 'display'
 
 export function RecorderPanel({ projectId, onCreated }: { projectId: string; onCreated: (meetingId: string) => void }) {
+  // Phones record everyone in the room with their own microphone: no tab, no virtual device.
+  const [mobile] = useState(isMobileRecorder)
   const [title, setTitle] = useState('')
-  const [captureSystem, setCaptureSystem] = useState(supportsSystemAudio())
+  const [captureSystem, setCaptureSystem] = useState(() => !mobile && supportsSystemAudio())
   // 'display' (shared tab/screen) or the deviceId of an audio input carrying the meeting's sound.
   const [othersSource, setOthersSource] = useState(supportsSystemAudio() ? DISPLAY : '')
   const [inputs, setInputs] = useState<AudioInput[]>([])
@@ -38,6 +43,10 @@ export function RecorderPanel({ projectId, onCreated }: { projectId: string; onC
   const [levels, setLevels] = useState<Record<Track, number>>({ mic: 0, sys: 0 })
   const [uploaded, setUploaded] = useState(0)
   const [recordingSystem, setRecordingSystem] = useState(false)
+  const [liveMeetingId, setLiveMeetingId] = useState<string | null>(null)
+  const [sent, setSent] = useState<SentBlock[]>([])
+  const [pausedNotice, setPausedNotice] = useState('')
+  const segments = useLiveSegments(liveMeetingId)
 
   const recorder = useRef<MeetingRecorder | null>(null)
   const session = useRef<{ meetingId: string; identityId: string; uploads: Promise<unknown>[] } | null>(null)
@@ -57,6 +66,57 @@ export function RecorderPanel({ projectId, onCreated }: { projectId: string; onC
   }, [elapsed, phase])
 
   useEffect(() => () => void recorder.current?.stop(), [])
+
+  const elapsedRef = useRef(0)
+  useEffect(() => {
+    elapsedRef.current = elapsed
+  }, [elapsed])
+
+  // Keeps the screen on while recording (a locked phone may stop the microphone). The lock is dropped
+  // whenever the page is hidden, so it is requested again on return. Without support, nothing happens.
+  useEffect(() => {
+    if (phase !== 'recording' || !('wakeLock' in navigator)) return
+    let lock: WakeLockSentinel | null = null
+    let active = true
+    async function acquire() {
+      if (document.visibilityState !== 'visible' || (lock && !lock.released)) return
+      try {
+        lock = await navigator.wakeLock.request('screen')
+        if (!active) void lock.release()
+      } catch {
+        // Denied (battery saver, iframe policy…): recording goes on without it.
+      }
+    }
+    void acquire()
+    document.addEventListener('visibilitychange', acquire)
+    return () => {
+      active = false
+      document.removeEventListener('visibilitychange', acquire)
+      void lock?.release().catch(() => {})
+    }
+  }, [phase])
+
+  // Back on the page: resume audio the browser may have suspended. The recorder reports any gap it left.
+  const wasHidden = useRef(false)
+  useEffect(() => {
+    if (phase !== 'recording') return
+    function onVisibility() {
+      if (document.visibilityState === 'hidden') wasHidden.current = true
+      else void recorder.current?.resume()
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => document.removeEventListener('visibilitychange', onVisibility)
+  }, [phase])
+
+  function onGap(gapMs: number) {
+    const seconds = Math.max(1, Math.round(gapMs / 1000))
+    setPausedNotice(
+      wasHidden.current
+        ? `La grabación se pausó mientras estuviste fuera de la página (unos ${seconds} s). Lo que se dijo en ese momento no quedó grabado.`
+        : `La grabación se interrumpió unos ${seconds} s. Lo que se dijo en ese momento no quedó grabado.`,
+    )
+    wasHidden.current = false
+  }
 
   function applyInputs(found: AudioInput[]) {
     setInputs(found)
@@ -109,6 +169,7 @@ export function RecorderPanel({ projectId, onCreated }: { projectId: string; onC
     })
     if (!meeting) throw new Error(errors?.[0]?.message ?? 'No se pudo crear la reunión')
     session.current = { meetingId: meeting.id, identityId, uploads: [] }
+    setLiveMeetingId(meeting.id)
     return meeting.id
   }
 
@@ -118,7 +179,10 @@ export function RecorderPanel({ projectId, onCreated }: { projectId: string; onC
       path: chunkPath(s.identityId, s.meetingId, chunk),
       data: chunk.wav,
       options: { contentType: 'audio/wav' },
-    }).result.then(() => setUploaded((n) => n + 1))
+    }).result.then(() => {
+      setUploaded((n) => n + 1)
+      setSent((list) => [...list, { startMs: chunk.startMs, track: chunk.track, sentAt: elapsedRef.current }])
+    })
     s.uploads.push(task)
   }
 
@@ -142,6 +206,10 @@ export function RecorderPanel({ projectId, onCreated }: { projectId: string; onC
     setLevels({ mic: 0, sys: 0 })
     setNotice('')
     setRecordingSystem(false)
+    setLiveMeetingId(null)
+    setSent([])
+    setPausedNotice('')
+    wasHidden.current = false
     recorder.current = null
     session.current = null
   }
@@ -158,6 +226,7 @@ export function RecorderPanel({ projectId, onCreated }: { projectId: string; onC
           setRecordingSystem(false)
           setNotice('Se perdió el audio de los demás. Sigo grabando solo tu micrófono.')
         },
+        onGap,
       })
       let source: SystemSource = null
       if (captureSystem) {
@@ -221,24 +290,35 @@ export function RecorderPanel({ projectId, onCreated }: { projectId: string; onC
                 <span className="rec-icon"><Mic className="icon" size={20} aria-hidden="true" /></span>
                 <div>
                   <h3>Nueva reunión</h3>
-                  <p className="hint">Graba tu micrófono y, si quieres, a los demás participantes. Al terminar, generamos la minuta.</p>
+                  <p className="hint">
+                    {mobile
+                      ? 'Graba con el micrófono de este dispositivo. Al terminar, generamos la minuta.'
+                      : 'Graba tu micrófono y, si quieres, a los demás participantes. Al terminar, generamos la minuta.'}
+                  </p>
                 </div>
               </div>
               <input placeholder="Título (opcional)" aria-label="Título de la reunión" value={title} onChange={(e) => setTitle(e.target.value)} />
-              <label className="switch-row">
-                <input
-                  type="checkbox"
-                  role="switch"
-                  className="switch"
-                  checked={captureSystem}
-                  onChange={(e) => setCaptureSystem(e.target.checked)}
-                />
-                <span className="switch-text">
-                  <strong>Grabar también a los demás</strong>
-                  <span>{supportsSystemAudio() ? 'Audio de Zoom, Meet, Teams…' : 'Avanzado: con un dispositivo virtual como BlackHole o VB-Cable'}</span>
-                </span>
-              </label>
-              {!supportsSystemAudio() && !captureSystem && (
+              {mobile ? (
+                <p className="callout is-info">
+                  <Smartphone className="icon" size={16} aria-hidden="true" />
+                  <span>Deja la pantalla encendida y esta página abierta mientras grabas. Ideal para reuniones presenciales: el teléfono capta a todos.</span>
+                </p>
+              ) : (
+                <label className="switch-row">
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    className="switch"
+                    checked={captureSystem}
+                    onChange={(e) => setCaptureSystem(e.target.checked)}
+                  />
+                  <span className="switch-text">
+                    <strong>Grabar también a los demás</strong>
+                    <span>{supportsSystemAudio() ? 'Audio de Zoom, Meet, Teams…' : 'Avanzado: con un dispositivo virtual como BlackHole o VB-Cable'}</span>
+                  </span>
+                </label>
+              )}
+              {!mobile && !supportsSystemAudio() && !captureSystem && (
                 <p className="callout is-info">
                   <Info className="icon" size={16} aria-hidden="true" />
                   <span>
@@ -327,6 +407,19 @@ export function RecorderPanel({ projectId, onCreated }: { projectId: string; onC
                   <span>{notice}</span>
                 </p>
               )}
+              {pausedNotice && (
+                <p className="callout is-warn" role="status">
+                  <TriangleAlert className="icon" size={16} aria-hidden="true" />
+                  <span>{pausedNotice}</span>
+                </p>
+              )}
+              <section className="rec-transcript" aria-labelledby="rec-transcript-title">
+                <h4 id="rec-transcript-title"><span className="live-dot" aria-hidden="true" />En vivo</h4>
+                <LiveTranscript
+                  turns={liveTurns(segments, sent, elapsed)}
+                  empty="Los turnos aparecen aquí unos segundos después de cada pausa."
+                />
+              </section>
               <button className="btn-stop btn-lg" onClick={stop}>
                 <Square className="icon" size={16} fill="currentColor" aria-hidden="true" />
                 Terminar y generar minuta

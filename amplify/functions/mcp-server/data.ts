@@ -4,18 +4,12 @@ import { getAmplifyDataClientConfig } from '@aws-amplify/backend/function/runtim
 import { env } from '$amplify/env/mcp-server';
 import type { Schema } from '../../data/resource';
 import { TOKEN_PREFIX, hashToken } from '../shared/tokens';
+import { setDataClient, type Principal } from '../shared/agent-tools';
 
 const { resourceConfig, libraryOptions } = await getAmplifyDataClientConfig(env);
 Amplify.configure(resourceConfig, libraryOptions);
-export const client = generateClient<Schema>();
-
-export type Principal = {
-  tokenId: string;
-  // "<sub>::<username>", the value owner-based auth stores in DynamoDB.
-  ownerKey: string;
-  // Shown on the board as the author of the agent's notes.
-  agentName: string;
-};
+const client = generateClient<Schema>();
+setDataClient(client);
 
 // Revoked tokens stop working once their cache entry expires.
 const CACHE_MS = 30_000;
@@ -35,7 +29,7 @@ export async function authenticate(token: string): Promise<Principal | null> {
     cache.delete(tokenHash);
     return null;
   }
-  const principal = { tokenId: record.id, ownerKey: record.ownerKey, agentName: record.label };
+  const principal = { ownerKey: record.ownerKey, agentName: record.label };
   cache.set(tokenHash, { principal, expires: Date.now() + CACHE_MS });
 
   const lastUsed = record.lastUsedAt ? Date.parse(record.lastUsedAt) : 0;
@@ -43,24 +37,4 @@ export async function authenticate(token: string): Promise<Principal | null> {
     await client.models.ApiToken.update({ id: record.id, lastUsedAt: new Date().toISOString() });
   }
   return principal;
-}
-
-// The data client may return the owner as "<sub>" or as the stored "<sub>::<username>".
-export function isOwnedBy(owner: string | null | undefined, principal: Principal) {
-  return !!owner && (owner === principal.ownerKey || owner === principal.ownerKey.split('::')[0]);
-}
-
-type Page<T> = { data: T[]; nextToken?: string | null; errors?: unknown };
-
-// Filtered list calls scan a page and then filter it, so a page can come back empty with more to read.
-export async function collect<T>(fetchPage: (nextToken: string | null) => Promise<Page<T>>, max = 2000) {
-  const items: T[] = [];
-  let nextToken: string | null = null;
-  do {
-    const page: Page<T> = await fetchPage(nextToken);
-    if (page.errors) throw new Error(`List failed: ${JSON.stringify(page.errors)}`);
-    items.push(...page.data);
-    nextToken = page.nextToken ?? null;
-  } while (nextToken && items.length < max);
-  return items;
 }

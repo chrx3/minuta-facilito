@@ -13,3 +13,4 @@ export const MAX_MEETINGS_PER_DAY = 10;
 export type Track = 'mic' | 'sys';
 
 export type Segment = { index: number; track: Track; text: string };
+export const MAX_CHAT_MESSAGES_PER_DAY = 60;

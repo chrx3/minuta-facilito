@@ -3,6 +3,8 @@ import { startProcessing } from '../functions/start-processing/resource';
 import { summarizeMeeting } from '../functions/summarize-meeting/resource';
 import { issueApiToken } from '../functions/issue-api-token/resource';
 import { mcpServer } from '../functions/mcp-server/resource';
+import { chatSend } from '../functions/chat-send/resource';
+import { chatAgent } from '../functions/chat-agent/resource';
 
 const schema = a.schema({
   Project: a
@@ -84,6 +86,26 @@ const schema = a.schema({
     .handler(a.handler.function(issueApiToken))
     .authorization((allow) => [allow.authenticated()]),
 
+  // In-app assistant. Messages are written only by the chat functions; the owner reads them live.
+  ChatMessage: a
+    .model({
+      conversationId: a.string().required(),
+      role: a.enum(['USER', 'ASSISTANT']),
+      content: a.string(),
+      status: a.enum(['PENDING', 'DONE', 'ERROR']),
+      // Tool calls the assistant made, shown while it works ("Buscando en reuniones…").
+      steps: a.string().array(),
+      owner: a.string(),
+    })
+    .authorization((allow) => [allow.owner().to(['read', 'delete'])]),
+
+  sendChatMessage: a
+    .mutation()
+    .arguments({ conversationId: a.string().required(), text: a.string().required(), timeZone: a.string() })
+    .returns(a.customType({ ok: a.boolean().required(), error: a.string() }))
+    .handler(a.handler.function(chatSend))
+    .authorization((allow) => [allow.authenticated()]),
+
   processMeeting: a
     .mutation()
     .arguments({ meetingId: a.id().required(), identityId: a.string().required() })
@@ -95,6 +117,8 @@ const schema = a.schema({
   allow.resource(summarizeMeeting),
   allow.resource(issueApiToken),
   allow.resource(mcpServer),
+  allow.resource(chatSend),
+  allow.resource(chatAgent),
 ]);
 
 export type Schema = ClientSchema<typeof schema>;

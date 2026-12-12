@@ -6,11 +6,13 @@ import { BoardView } from './components/BoardView'
 import { ProjectView } from './components/ProjectView'
 import { MeetingView } from './components/MeetingView'
 import { AgentsView } from './components/AgentsView'
+import { ChatView } from './components/ChatView'
 
 type Route =
   | { name: 'board' }
   | { name: 'projects' }
   | { name: 'agents' }
+  | { name: 'chat' }
   | { name: 'project'; projectId: string }
   | { name: 'meeting'; projectId: string; meetingId: string }
 
@@ -66,6 +68,7 @@ export default function App() {
         <nav>
           <button className={route.name === 'board' ? 'active' : ''} onClick={() => setRoute({ name: 'board' })}>Mi tablero</button>
           <button className={inProjects ? 'active' : ''} onClick={() => setRoute({ name: 'projects' })}>Proyectos</button>
+          <button className={route.name === 'chat' ? 'active' : ''} onClick={() => setRoute({ name: 'chat' })}>Asistente</button>
           <button className={route.name === 'agents' ? 'active' : ''} onClick={() => setRoute({ name: 'agents' })}>Agentes</button>
         </nav>
         <span className="user">
@@ -75,6 +78,7 @@ export default function App() {
       </header>
       <main className="content">
         {route.name === 'board' && <BoardView />}
+        {route.name === 'chat' && <ChatView />}
         {route.name === 'agents' && <AgentsView />}
         {route.name === 'projects' && <ProjectsView onOpen={(projectId) => setRoute({ name: 'project', projectId })} />}
         {route.name === 'project' && (

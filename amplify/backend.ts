@@ -14,6 +14,8 @@ import { transcribeChunk } from './functions/transcribe-chunk/resource';
 import { summarizeMeeting } from './functions/summarize-meeting/resource';
 import { issueApiToken } from './functions/issue-api-token/resource';
 import { mcpServer } from './functions/mcp-server/resource';
+import { chatSend } from './functions/chat-send/resource';
+import { chatAgent } from './functions/chat-agent/resource';
 import { SUMMARY_MODEL_ID, TRANSCRIBE_MODEL_ID } from './functions/shared/models';
 
 const backend = defineBackend({
@@ -25,6 +27,8 @@ const backend = defineBackend({
   summarizeMeeting,
   issueApiToken,
   mcpServer,
+  chatSend,
+  chatAgent,
 });
 
 const startFn = backend.startProcessing.resources.lambda;
@@ -54,6 +58,13 @@ const summaryResources = SUMMARY_MODEL_ID.startsWith('us.')
     ]
   : [`arn:aws:bedrock:${region}::foundation-model/${SUMMARY_MODEL_ID}`];
 summarizeFn.addToRolePolicy(new iam.PolicyStatement({ actions: ['bedrock:InvokeModel'], resources: summaryResources }));
+backend.chatAgent.resources.lambda.addToRolePolicy(
+  new iam.PolicyStatement({ actions: ['bedrock:InvokeModel'], resources: summaryResources }),
+);
+
+// --- In-app chat: chat-send answers AppSync at once and hands the agent turn to chat-agent ---
+backend.chatAgent.resources.lambda.grantInvoke(backend.chatSend.resources.lambda);
+backend.chatSend.addEnvironment('CHAT_AGENT_FUNCTION', backend.chatAgent.resources.lambda.functionName);
 
 // --- S3 access to the audio chunks ---
 bucket.grantRead(transcribeFn, 'meetings/*');

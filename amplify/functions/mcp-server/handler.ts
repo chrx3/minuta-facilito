@@ -1,6 +1,6 @@
 import type { APIGatewayProxyHandlerV2, APIGatewayProxyResultV2 } from 'aws-lambda';
 import { authenticate } from './data';
-import { TOOLS, callTool, ToolError } from './tools';
+import { TOOLS, callTool, ToolError } from '../shared/agent-tools';
 
 // Stateless Streamable HTTP transport: every POST carries one JSON-RPC message and gets a JSON answer.
 const SUPPORTED_PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];

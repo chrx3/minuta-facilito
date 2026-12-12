@@ -1,5 +1,40 @@
+import type { generateClient } from 'aws-amplify/data';
 import type { Schema } from '../../data/resource';
-import { client, collect, isOwnedBy, type Principal } from './data';
+
+type DataClient = ReturnType<typeof generateClient<Schema>>;
+
+export type Principal = {
+  // "<sub>::<username>", the value owner-based auth stores in DynamoDB.
+  ownerKey: string;
+  // Shown on the board as the author of the agent's notes.
+  agentName: string;
+};
+
+// Each Lambda configures its own data client (its env differs) and hands it over here.
+let client: DataClient;
+export function setDataClient(dataClient: DataClient) {
+  client = dataClient;
+}
+
+// The data client may return the owner as "<sub>" or as the stored "<sub>::<username>".
+function isOwnedBy(owner: string | null | undefined, principal: Principal) {
+  return !!owner && (owner === principal.ownerKey || owner === principal.ownerKey.split('::')[0]);
+}
+
+type Page<T> = { data: T[]; nextToken?: string | null; errors?: unknown };
+
+// Filtered list calls scan a page and then filter it, so a page can come back empty with more to read.
+async function collect<T>(fetchPage: (nextToken: string | null) => Promise<Page<T>>, max = 2000) {
+  const items: T[] = [];
+  let nextToken: string | null = null;
+  do {
+    const page: Page<T> = await fetchPage(nextToken);
+    if (page.errors) throw new Error(`List failed: ${JSON.stringify(page.errors)}`);
+    items.push(...page.data);
+    nextToken = page.nextToken ?? null;
+  } while (nextToken && items.length < max);
+  return items;
+}
 
 type Task = Schema['Task']['type'];
 type TaskStatus = NonNullable<Task['status']>;
@@ -20,7 +55,15 @@ const dateSchema = { type: 'string', description: 'Fecha AAAA-MM-DD' };
 const readOnly = { readOnlyHint: true, openWorldHint: false };
 const write = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
 
-export const TOOLS = [
+type ToolDefinition = {
+  name: string;
+  title: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+  annotations: Record<string, boolean>;
+};
+
+export const TOOLS: ToolDefinition[] = [
   {
     name: 'listar_proyectos',
     title: 'Listar proyectos',

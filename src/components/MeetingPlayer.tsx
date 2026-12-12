@@ -1,196 +1,23 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AudioLines, Pause, Play, RotateCw } from 'lucide-react'
-import { useReducedMotion } from 'motion/react'
-import { getUrl, list } from 'aws-amplify/storage'
 import { formatClock } from '../lib/format'
-import type { Track } from '../lib/audio'
 import { Skeleton } from './ui/Skeleton'
+import { AUDIO_RETENTION_DAYS, useMeetingPlayer, type MeetingPlayerState, type Transcript } from './useMeetingPlayer'
 
-export type Transcript = {
-  speakers?: { label: string; probableName: string | null }[]
-  turns?: { time: string; speaker: string; text: string }[]
-}
+export type { Transcript }
 
-type Block = { path: string; startMs: number; endMs: number; track: Track }
-
-// 16 kHz, 16-bit mono WAV written by the recorder: 32 bytes per millisecond after the 44-byte header.
-const BYTES_PER_MS = 32
-const AUDIO_RETENTION_DAYS = 7
-
-function parseBlocks(items: { path: string; size?: number }[]): Block[] {
-  return items
-    .flatMap((item) => {
-      const match = item.path.match(/\/(\d+)-(mic|sys)\.wav$/)
-      if (!match || !item.size) return []
-      const startMs = Number(match[1])
-      return [{ path: item.path, startMs, endMs: startMs + Math.max(0, item.size - 44) / BYTES_PER_MS, track: match[2] as Track }]
-    })
-    .sort((a, b) => a.startMs - b.startMs || a.track.localeCompare(b.track))
-}
-
-// "mm:ss" or "hh:mm:ss" from the minuta, in milliseconds.
-function turnMs(time: string) {
-  const parts = time.split(':').map(Number)
-  if (parts.some(Number.isNaN)) return null
-  return parts.reduce((total, part) => total * 60 + part, 0) * 1000
-}
-
-type AudioState = 'loading' | 'ready' | 'missing' | 'expired' | 'error'
-
-/**
- * The meeting recording, played as one continuous track from its speech blocks, next to the transcript.
- * The timeline is the recording's own clock (the silences between blocks are skipped), the same clock the
- * transcript times use, so the turn being heard is highlighted and a click on a turn jumps to it.
- */
-export function MeetingPlayer({ meetingId, meetingDate, transcript }: {
-  meetingId: string
-  meetingDate: string
-  transcript: Transcript
-}) {
-  const [audioState, setAudioState] = useState<AudioState>('loading')
-  const [blocks, setBlocks] = useState<Block[]>([])
-  const [attempt, setAttempt] = useState(0)
-  const [blockIndex, setBlockIndex] = useState(-1)
-  const [positionMs, setPositionMs] = useState(0)
-  const [playing, setPlaying] = useState(false)
-  const [playError, setPlayError] = useState<string | null>(null)
-  const audioRef = useRef<HTMLAudioElement>(null)
-  const urls = useRef(new Map<string, Promise<string>>())
-  const turnsRef = useRef<HTMLOListElement>(null)
-  const reduceMotion = useReducedMotion()
-
-  useEffect(() => {
-    let cancelled = false
-    list({ path: ({ identityId }) => `meetings/${identityId}/${meetingId}/`, options: { listAll: true } })
-      .then(({ items }) => {
-        if (cancelled) return
-        const parsed = parseBlocks(items)
-        setBlocks(parsed)
-        const ageDays = (Date.now() - new Date(meetingDate).getTime()) / 86_400_000
-        setAudioState(parsed.length ? 'ready' : ageDays >= AUDIO_RETENTION_DAYS ? 'expired' : 'missing')
-      })
-      .catch(() => !cancelled && setAudioState('error'))
-    return () => {
-      cancelled = true
-    }
-  }, [meetingId, meetingDate, attempt])
-
-  const speakerName = useMemo(
-    () => new Map((transcript.speakers ?? []).map((s) => [s.label, s.probableName ?? s.label])),
-    [transcript.speakers],
-  )
-  const turns = useMemo(
-    () => (transcript.turns ?? []).map((turn) => ({ ...turn, ms: turnMs(turn.time) })),
-    [transcript.turns],
-  )
-  const totalMs = blocks.length ? Math.max(...blocks.map((b) => b.endMs)) : 0
-  const hasAudio = audioState === 'ready'
-  const started = blockIndex >= 0
-
-  // The turn being heard: the last one that started at or before the current position.
-  const activeTurn = useMemo(() => {
-    if (!hasAudio || !started) return -1
-    let active = -1
-    turns.forEach((turn, i) => {
-      if (turn.ms !== null && turn.ms <= positionMs + 250) active = i
-    })
-    return active
-  }, [turns, positionMs, hasAudio, started])
-
-  useEffect(() => {
-    if (!playing || activeTurn < 0) return
-    const list = turnsRef.current
-    const item = list?.querySelector<HTMLElement>(`[data-turn="${activeTurn}"]`)
-    if (!list || !item) return
-    // Scroll only the transcript box, never the page.
-    const top = item.offsetTop - list.clientHeight / 3
-    list.scrollTo({ top, behavior: reduceMotion ? 'auto' : 'smooth' })
-  }, [activeTurn, playing, reduceMotion])
-
-  const urlFor = useCallback((path: string) => {
-    let url = urls.current.get(path)
-    if (!url) {
-      url = getUrl({ path, options: { expiresIn: 3600 } }).then(({ url }) => url.toString())
-      urls.current.set(path, url)
-    }
-    return url
-  }, [])
-
-  const playFrom = useCallback(
-    async (index: number, offsetMs: number) => {
-      const audio = audioRef.current
-      const block = blocks[index]
-      if (!audio || !block) return
-      setPlayError(null)
-      setBlockIndex(index)
-      setPositionMs(block.startMs + offsetMs)
-      try {
-        const url = await urlFor(block.path)
-        if (audio.src !== url) {
-          audio.src = url
-          await new Promise<void>((resolve, reject) => {
-            audio.addEventListener('loadedmetadata', () => resolve(), { once: true })
-            audio.addEventListener('error', () => reject(new Error('load')), { once: true })
-          })
-        }
-        audio.currentTime = offsetMs / 1000
-        await audio.play()
-      } catch {
-        urls.current.delete(block.path)
-        setPlaying(false)
-        setPlayError('No pudimos reproducir este tramo. Inténtalo de nuevo.')
-      }
-    },
-    [blocks, urlFor],
-  )
-
-  // Jumps to a point of the recording; inside a silence it starts at the next block.
-  const seek = useCallback(
-    (ms: number) => {
-      const index = blocks.findIndex((b) => b.endMs > ms)
-      if (index < 0) {
-        audioRef.current?.pause()
-        setPositionMs(totalMs)
-        return
-      }
-      void playFrom(index, Math.max(0, ms - blocks[index].startMs))
-    },
-    [blocks, playFrom, totalMs],
-  )
-
-  function toggle() {
-    const audio = audioRef.current
-    if (!audio) return
-    if (playing) {
-      audio.pause()
-      return
-    }
-    if (!started || positionMs >= totalMs) {
-      void playFrom(0, 0)
-      return
-    }
-    void audio.play().catch(() => seek(positionMs))
-  }
-
-  function onEnded() {
-    if (blockIndex + 1 < blocks.length) void playFrom(blockIndex + 1, 0)
-    else {
-      setPlaying(false)
-      setPositionMs(totalMs)
-    }
-  }
-
-  const currentTrack = started ? blocks[blockIndex]?.track : undefined
+/** The sticky recording bar: play/pause, progress, times and the current speaker, above everything else. */
+export function MeetingPlayerBar({ player }: { player: MeetingPlayerState }) {
+  const {
+    audioState, audioRef, totalMs, hasAudio, positionMs, playing, playError, currentTrack,
+    seek, toggle, onEnded, onPlay, onPause, onTimeUpdate, retryLoad,
+  } = player
 
   return (
-    <div className="card player-card">
-      <div className="player-head">
-        <h3><AudioLines className="icon" size={18} aria-hidden="true" />Grabación y transcripción</h3>
-        <p className="speaker-legend meta">
-          <span><span className="speaker-chip is-me">Yo</span> tu micrófono</span>
-          <span><span className="speaker-chip is-them">Ellos</span> los demás participantes</span>
-        </p>
-      </div>
+    <div className="player-bar" role="region" aria-label="Grabación de la reunión">
+      <p className="player-bar-title">
+        <AudioLines className="icon" size={18} aria-hidden="true" />
+        <span>Grabación</span>
+      </p>
 
       {audioState === 'loading' && (
         <div className="player" aria-busy="true" aria-label="Cargando la grabación…">
@@ -210,7 +37,7 @@ export function MeetingPlayer({ meetingId, meetingDate, transcript }: {
         <p className="callout is-danger">
           <AudioLines className="icon" size={16} aria-hidden="true" />
           <span>No pudimos cargar la grabación.</span>
-          <button className="small" onClick={() => { setAudioState('loading'); setAttempt((n) => n + 1) }}><RotateCw className="icon" size={14} aria-hidden="true" />Reintentar</button>
+          <button className="small" onClick={retryLoad}><RotateCw className="icon" size={14} aria-hidden="true" />Reintentar</button>
         </p>
       )}
       {hasAudio && (
@@ -235,7 +62,7 @@ export function MeetingPlayer({ meetingId, meetingDate, transcript }: {
               <span>{formatClock(Math.floor(positionMs / 1000))}</span>
               {currentTrack && (
                 <span className="player-now">
-                  Hablando: <span className={`speaker-chip ${currentTrack === 'mic' ? 'is-me' : 'is-them'}`}>{currentTrack === 'mic' ? 'Yo' : 'Ellos'}</span>
+                  <span className="player-now-word">Hablando:</span> <span className={`speaker-chip ${currentTrack === 'mic' ? 'is-me' : 'is-them'}`}>{currentTrack === 'mic' ? 'Yo' : 'Ellos'}</span>
                 </span>
               )}
               <span>{formatClock(Math.floor(totalMs / 1000))}</span>
@@ -244,17 +71,31 @@ export function MeetingPlayer({ meetingId, meetingDate, transcript }: {
           <audio
             ref={audioRef}
             preload="auto"
-            onPlay={() => setPlaying(true)}
-            onPause={() => setPlaying(false)}
+            onPlay={onPlay}
+            onPause={onPause}
             onEnded={onEnded}
-            onTimeUpdate={(e) => {
-              const block = blocks[blockIndex]
-              if (block) setPositionMs(block.startMs + e.currentTarget.currentTime * 1000)
-            }}
+            onTimeUpdate={onTimeUpdate}
           />
         </div>
       )}
       {playError && <p className="error" role="alert">{playError}</p>}
+    </div>
+  )
+}
+
+/** The transcript turns, in their own column with their own scroll, synced with the player bar. */
+export function MeetingTranscript({ player }: { player: MeetingPlayerState }) {
+  const { turnsRef, turns, speakerName, hasAudio, activeTurn, seek } = player
+
+  return (
+    <section className="card meeting-transcript" aria-label="Transcripción de la reunión">
+      <div className="player-head">
+        <h3><AudioLines className="icon" size={18} aria-hidden="true" />Transcripción</h3>
+        <p className="speaker-legend meta">
+          <span><span className="speaker-chip is-me">Yo</span> tu micrófono</span>
+          <span><span className="speaker-chip is-them">Ellos</span> los demás participantes</span>
+        </p>
+      </div>
 
       {turns.length > 0 ? (
         <ol className={`turns player-turns${hasAudio ? ' is-seekable' : ''}`} ref={turnsRef} aria-label="Transcripción de la reunión">
@@ -286,6 +127,21 @@ export function MeetingPlayer({ meetingId, meetingDate, transcript }: {
       ) : (
         <p className="meta player-empty">La transcripción aparecerá aquí cuando la minuta esté lista.</p>
       )}
-    </div>
+    </section>
+  )
+}
+
+/** Bar plus transcript stacked, for any place that still wants the player as one block. */
+export function MeetingPlayer(props: {
+  meetingId: string
+  meetingDate: string
+  transcript: Transcript
+}) {
+  const player = useMeetingPlayer(props)
+  return (
+    <>
+      <MeetingPlayerBar player={player} />
+      <MeetingTranscript player={player} />
+    </>
   )
 }

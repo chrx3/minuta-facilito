@@ -1,6 +1,14 @@
-/* Meeting page: proposed tasks, recording player with synced transcript, and the meeting agent */
-.meeting-layout { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 20px; align-items: start; }
-.meeting-layout > .meeting-grid { min-width: 0; }
+/* Meeting page: sticky recording bar, two-column layout (decisions left, transcript right),
+   proposed tasks, and the meeting agent as a right-hand drawer */
+
+/* Reading order: the recording leads (sticky), then what was decided, then the transcript.
+   The left column carries the outcome; the right column is the evidence, with its own scroll. */
+.meeting {
+  --meeting-player-top: calc(var(--topbar-h) + 10px);
+}
+.meeting-layout { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 20px; align-items: start; margin-top: 16px; }
+.meeting-layout.is-single { grid-template-columns: minmax(0, 1fr); max-width: 820px; }
+.meeting-main { min-width: 0; }
 
 .callout.is-success { align-items: center; background: var(--accent-soft); }
 .callout.is-success .icon { margin-top: 0; color: var(--accent-text); }
@@ -44,8 +52,25 @@
 .on-board { margin-top: 6px; padding-top: 14px; border-top: 1px solid var(--border); }
 .on-board-title { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; font-size: 0.875rem; font-weight: 600; color: var(--muted); }
 
-/* ---------- Player and transcript ---------- */
-.player-card { display: flex; flex-direction: column; gap: 14px; }
+/* ---------- Player bar (sticky) ---------- */
+.player-bar {
+  position: sticky; top: var(--meeting-player-top); z-index: 30;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px;
+  margin-top: 16px; padding: 10px 14px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+  box-shadow: var(--shadow-sm);
+}
+.player-bar-title {
+  display: flex; align-items: center; gap: 8px; flex: none;
+  font-size: 0.9375rem; font-weight: 650; color: var(--text);
+}
+.player-bar-title .icon { color: var(--accent-text); }
+.player-bar > .player { flex: 1; min-width: 0; }
+.player-bar > .callout { flex: 1; margin: 0; align-items: center; }
+.player-bar > .callout .icon { margin-top: 0; }
+.player-bar > .callout .small { margin-left: auto; }
+.player-bar > .error { flex: 1 1 100%; margin: 0; }
+
 .player-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
 .player-head h3 { margin: 0; }
 .speaker-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 0.8125rem; }
@@ -80,12 +105,18 @@
 .player-range:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; box-shadow: none; }
 .player-times { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 0.8125rem; }
 .player-now { display: inline-flex; align-items: center; gap: 6px; }
-.player-card > .callout { margin: 0; align-items: center; }
-.player-card > .callout .icon { margin-top: 0; }
-.player-card > .callout .small { margin-left: auto; }
 .player-empty { font-size: 0.875rem; }
 
-.player-turns { max-height: 460px; overflow-y: auto; padding: 0; margin: 0 -8px; max-width: none; position: relative; gap: 2px; }
+/* ---------- Transcript column ---------- */
+/* Stays in view under the sticky bar while the left column scrolls;
+   the turns themselves scroll inside it. Offset = bar top + bar height (84px measured) + 12px gap. */
+.meeting-transcript {
+  position: sticky; top: calc(var(--meeting-player-top) + 96px);
+  display: flex; flex-direction: column; gap: 12px; min-height: 0;
+  max-height: calc(100dvh - var(--meeting-player-top) - 112px);
+}
+.meeting-transcript .player-head { flex: none; }
+.player-turns { flex: 1; min-height: 0; overflow-y: auto; padding: 2px 6px 8px 2px; margin: 0; max-width: none; position: relative; gap: 2px; scrollbar-gutter: stable; }
 .player-turns .turn { display: block; }
 .turn-seek, .turn-static {
   display: grid; grid-template-columns: 52px 1fr; gap: 12px; align-items: baseline; width: 100%;
@@ -101,15 +132,32 @@
 .turn.is-active .turn-seek { background: var(--accent-soft); }
 .turn-body { max-width: 72ch; }
 
-/* ---------- Meeting agent ---------- */
-.meeting-agent {
-  position: sticky; top: calc(var(--topbar-h) + 16px); display: flex; flex-direction: column; gap: 12px;
-  height: calc(100dvh - var(--topbar-h) - 32px); min-height: 460px; padding: 16px;
+/* ---------- Meeting agent drawer ---------- */
+.meeting-agent-open {
+  flex: none; color: var(--agent-ink); background: var(--agent-soft); border: 1px solid var(--agent-ring);
+  box-shadow: var(--shadow-xs);
 }
-.meeting-agent-head { display: flex; gap: 12px; align-items: flex-start; }
+.meeting-agent-open:hover:not(:disabled) { background: var(--agent-soft); color: var(--agent-ink); box-shadow: var(--shadow-sm); }
+.meeting-agent-open[aria-expanded='true'] { box-shadow: 0 0 0 3px var(--agent-soft), var(--shadow-xs); }
+
+.meeting-drawer {
+  position: fixed; top: var(--topbar-h); right: 0; bottom: 0; z-index: 60;
+  width: min(430px, 100vw);
+  display: flex; flex-direction: column; gap: 12px; padding: 16px;
+  border: 0; border-left: 1px solid var(--border); border-radius: 0;
+  box-shadow: var(--shadow-lg);
+  transform: translateX(103%); visibility: hidden;
+  transition: transform var(--dur-base) var(--ease-out), visibility 0s linear var(--dur-base);
+}
+.meeting-drawer.is-open {
+  transform: none; visibility: visible;
+  transition: transform var(--dur-base) var(--ease-out), visibility 0s;
+}
+.meeting-agent-head { display: flex; gap: 12px; align-items: flex-start; flex: none; }
 .meeting-agent-head h3 { margin: 0 0 2px; }
 .meeting-agent-head .row-tile { width: 36px; height: 36px; border-radius: 10px; color: var(--agent-ink); background: var(--agent-soft); }
 .meeting-agent-head p { font-size: 0.8125rem; }
+.meeting-agent-close { margin-left: auto; }
 .chat.meeting-chat { flex: 1; min-height: 0; max-width: none; margin: 0; }
 .meeting-chat .chat-log { min-height: 0; overflow-y: auto; padding: 4px 2px 12px; }
 .meeting-chat .chat-empty { margin-top: 12px; }
@@ -137,20 +185,39 @@
 .voice-stop { width: 32px; height: 32px; min-height: 0; padding: 0; border-radius: 50%; background: var(--rec); }
 .voice-stop:hover:not(:disabled) { background: oklch(from var(--rec) calc(l - 0.06) c h); }
 
-@media (max-width: 1100px) {
+@media (max-width: 1024px) {
+  .meeting-layout { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+}
+@media (max-width: 900px) {
+  /* One column, in reading order: bar (sticky), summary, decisions, tasks, transcript (DOM order). */
   .meeting-layout { grid-template-columns: minmax(0, 1fr); }
-  .meeting-agent { position: static; height: min(640px, 80dvh); }
+  .meeting-layout.is-single { max-width: none; }
+  .meeting-transcript { position: static; max-height: none; }
+  .player-turns { flex: none; max-height: 55dvh; }
+}
+@media (max-width: 720px) {
+  /* Full-screen sheet over the page, above the fixed mobile nav */
+  .meeting-drawer {
+    top: 0; width: 100vw; border-left: 0;
+    padding: 16px 16px calc(16px + env(safe-area-inset-bottom));
+  }
+  .meeting-agent-open { flex-basis: 100%; }
 }
 @media (max-width: 560px) {
   .proposal { padding: 10px; gap: 10px; }
   .proposal-field input, .proposal-field input[type='date'] { width: 100%; }
   .proposal-field { flex: 1 1 100%; }
   .proposal-actions > button { flex: 1 1 auto; }
+  .player-bar { gap: 10px; padding: 8px 10px; }
+  .player-bar-title { font-size: 0; gap: 0; }
+  .player-bar-title .icon { width: 20px; height: 20px; }
   .player { gap: 10px; padding: 8px 10px; }
+  .player-now-word { display: none; }
   .turn-seek, .turn-static { grid-template-columns: 1fr; gap: 0; }
   .speaker-legend { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .voice-dot { transition: none; transform: none !important; }
   .proposal { transition: none; }
+  .meeting-drawer { transition: none; }
 }

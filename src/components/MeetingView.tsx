@@ -1,11 +1,12 @@
-import { useEffect, useState } from 'react'
-import { Bot, CalendarDays, ChevronLeft, CircleCheck, FileQuestion, FileText, FolderKanban, Gavel, LoaderCircle, Timer, TriangleAlert } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { Bot, CalendarDays, ChevronLeft, CircleCheck, FileQuestion, FileText, FolderKanban, Gavel, LoaderCircle, Timer, TriangleAlert, X } from 'lucide-react'
 import { motion } from 'motion/react'
 import { client, type Meeting, type Task } from '../lib/client'
 import { formatDateTime } from '../lib/format'
 import { itemVariants } from '../lib/motion'
 import { ChatPanel } from './ChatPanel'
-import { MeetingPlayer, type Transcript } from './MeetingPlayer'
+import { MeetingPlayerBar, MeetingTranscript } from './MeetingPlayer'
+import { useMeetingPlayer, type Transcript } from './useMeetingPlayer'
 import { ProposedTasks } from './ProposedTasks'
 import { EmptyState } from './ui/EmptyState'
 import { ErrorState } from './ui/ErrorState'
@@ -28,6 +29,8 @@ const MEETING_SUGGESTIONS = [
   'Resume las decisiones en tres puntos',
   'Asigna las propuestas sin responsable a mí',
 ]
+
+const FOCUSABLE = 'button:not(:disabled), textarea:not(:disabled), input:not(:disabled), select:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])'
 
 export function MeetingView({ meetingId, onBack, onOpenBoard }: { meetingId: string; onBack: () => void; onOpenBoard: () => void }) {
   const [meeting, setMeeting] = useState<Meeting | null>(null)
@@ -103,14 +106,80 @@ export function MeetingView({ meetingId, onBack, onOpenBoard }: { meetingId: str
     )
   }
 
+  return (
+    <MeetingDetail meeting={meeting} projectName={projectName} tasks={tasks} onBack={onBack} onOpenBoard={onOpenBoard} />
+  )
+}
+
+function MeetingDetail({ meeting, projectName, tasks, onBack, onOpenBoard }: {
+  meeting: Meeting
+  projectName: string | null
+  tasks: Task[]
+  onBack: () => void
+  onOpenBoard: () => void
+}) {
+  const [agentOpen, setAgentOpen] = useState(false)
+  const agentTriggerRef = useRef<HTMLButtonElement>(null)
+  const agentDrawerRef = useRef<HTMLElement>(null)
+
   const transcript = parseJson<Transcript>(meeting.transcript, {})
   const decisions = (meeting.decisions ?? []).filter(Boolean)
   const done = meeting.status === 'DONE'
   const meetingDate = meeting.startedAt ?? meeting.createdAt
+  const player = useMeetingPlayer({ meetingId: meeting.id, meetingDate, transcript })
+  const showRecording = meeting.status !== 'RECORDING'
+
+  function closeAgent() {
+    agentTriggerRef.current?.focus({ preventScroll: true })
+    setAgentOpen(false)
+  }
+
+  // While the drawer is open: Escape closes it, Tab stays inside it, and on mobile (full-screen sheet) the page behind does not scroll.
+  useEffect(() => {
+    if (!agentOpen) return
+    const drawer = agentDrawerRef.current
+    if (!drawer) return
+
+    const focusFrame = requestAnimationFrame(() => {
+      const field = drawer.querySelector<HTMLTextAreaElement>('textarea')
+      ;(field ?? drawer.querySelector<HTMLElement>(FOCUSABLE))?.focus()
+    })
+    const lockScroll = window.matchMedia('(max-width: 720px)').matches
+    const previousOverflow = document.body.style.overflow
+    if (lockScroll) document.body.style.overflow = 'hidden'
+
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        closeAgent()
+        return
+      }
+      if (event.key !== 'Tab' || !drawer) return
+      const focusable = Array.from(drawer.querySelectorAll<HTMLElement>(FOCUSABLE))
+      if (focusable.length === 0) return
+      const first = focusable[0]
+      const last = focusable[focusable.length - 1]
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault()
+        last.focus()
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault()
+        first.focus()
+      }
+    }
+
+    document.addEventListener('keydown', onKeyDown, true)
+    return () => {
+      cancelAnimationFrame(focusFrame)
+      document.removeEventListener('keydown', onKeyDown, true)
+      if (lockScroll) document.body.style.overflow = previousOverflow
+    }
+    // closeAgent only reads refs and calls setState, so agentOpen is the only real dependency.
+  }, [agentOpen])
 
   return (
     <section className="meeting">
-      {back}
+      <button className="link back" onClick={onBack}><ChevronLeft className="icon" size={16} aria-hidden="true" />Volver al proyecto</button>
       <div className="page-head">
         <div>
           <h2>{meeting.title}</h2>
@@ -121,6 +190,19 @@ export function MeetingView({ meetingId, onBack, onOpenBoard }: { meetingId: str
             <MeetingStatusBadge status={meeting.status} />
           </p>
         </div>
+        {done && (
+          <button
+            ref={agentTriggerRef}
+            type="button"
+            className="meeting-agent-open"
+            aria-expanded={agentOpen}
+            aria-controls="meeting-agent-drawer"
+            onClick={() => (agentOpen ? closeAgent() : setAgentOpen(true))}
+          >
+            <Bot className="icon" size={17} aria-hidden="true" />
+            Preguntar a la reunión
+          </button>
+        )}
       </div>
 
       {meeting.status === 'PROCESSING' && (
@@ -140,8 +222,10 @@ export function MeetingView({ meetingId, onBack, onOpenBoard }: { meetingId: str
         </div>
       )}
 
-      <div className={done ? 'meeting-layout' : undefined}>
-        <div className="meeting-grid">
+      {showRecording && <MeetingPlayerBar player={player} />}
+
+      <div className={`meeting-layout${showRecording ? '' : ' is-single'}`}>
+        <div className="meeting-grid meeting-main">
           {done && !meeting.summary && decisions.length === 0 && tasks.length === 0 && (
             <EmptyState icon={FileText} title="La minuta quedó vacía">No detectamos resumen, decisiones ni tareas en esta reunión.</EmptyState>
           )}
@@ -169,35 +253,47 @@ export function MeetingView({ meetingId, onBack, onOpenBoard }: { meetingId: str
               <ProposedTasks meetingTitle={meeting.title} tasks={tasks} onOpenBoard={onOpenBoard} />
             </motion.div>
           )}
-
-          {meeting.status !== 'RECORDING' && (
-            <motion.div custom={3} variants={itemVariants} initial="initial" animate="animate">
-              <MeetingPlayer meetingId={meeting.id} meetingDate={meetingDate} transcript={transcript} />
-            </motion.div>
-          )}
         </div>
 
-        {done && (
-          <aside className="card meeting-agent" aria-label="Agente de la reunión">
-            <div className="meeting-agent-head">
-              <span className="row-tile" aria-hidden="true"><Bot className="icon" size={18} /></span>
-              <div>
-                <h3>Agente de la reunión</h3>
-                <p className="meta">Pregúntale por lo que se habló o pídele que ajuste las propuestas.</p>
-              </div>
-            </div>
-            <div className="chat meeting-chat">
-              <ChatPanel
-                conversationId={`meeting-${meeting.id}`}
-                meetingId={meeting.id}
-                suggestions={MEETING_SUGGESTIONS}
-                placeholder="Escribe o dicta… (Enter envía)"
-                contained
-              />
-            </div>
-          </aside>
-        )}
+        {showRecording && <MeetingTranscript player={player} />}
       </div>
+
+      {done && (
+        <aside
+          ref={agentDrawerRef}
+          id="meeting-agent-drawer"
+          className={`card meeting-agent meeting-drawer${agentOpen ? ' is-open' : ''}`}
+          role="dialog"
+          aria-modal="false"
+          aria-label="Agente de la reunión"
+          aria-hidden={!agentOpen}
+        >
+          <div className="meeting-agent-head">
+            <span className="row-tile" aria-hidden="true"><Bot className="icon" size={18} /></span>
+            <div>
+              <h3>Agente de la reunión</h3>
+              <p className="meta">Pregúntale por lo que se habló o pídele que ajuste las propuestas.</p>
+            </div>
+            <button
+              className="icon-btn meeting-agent-close"
+              onClick={closeAgent}
+              aria-label="Cerrar el agente de la reunión"
+              tabIndex={agentOpen ? undefined : -1}
+            >
+              <X className="icon" size={18} aria-hidden="true" />
+            </button>
+          </div>
+          <div className="chat meeting-chat">
+            <ChatPanel
+              conversationId={`meeting-${meeting.id}`}
+              meetingId={meeting.id}
+              suggestions={MEETING_SUGGESTIONS}
+              placeholder="Escribe o dicta… (Enter envía)"
+              contained
+            />
+          </div>
+        </aside>
+      )}
     </section>
   )
 }

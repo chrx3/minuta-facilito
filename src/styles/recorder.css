@@ -1,0 +1,70 @@
+/* Meeting recorder */
+.recorder { max-width: 720px; margin-bottom: 32px; padding: 24px; transition: border-color var(--dur-base) var(--ease-out), box-shadow var(--dur-base) var(--ease-out); }
+.recorder .callout { margin: 0; }
+.rec-form { display: flex; flex-direction: column; gap: 14px; }
+.rec-head { display: flex; gap: 14px; align-items: flex-start; }
+.rec-head h3 { margin-bottom: 2px; font-size: 1.0625rem; }
+.rec-icon { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 14px; color: var(--accent-text); background: var(--accent-soft); }
+.rec-actions { margin-top: 4px; }
+
+.btn-rec { gap: 10px; }
+.rec-dot-static { width: 10px; height: 10px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 3px oklch(1 0 0 / 0.3); }
+.file-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; font-weight: 550; cursor: pointer; border: 1px solid var(--border-strong); border-radius: 12px; }
+.file-button:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+/* Live recording */
+.recorder.is-recording { border-color: oklch(from var(--rec) l c h / 0.45); animation: rec-breathe 2.4s ease-in-out infinite; }
+@keyframes rec-breathe {
+  0%, 100% { box-shadow: var(--shadow-xs), 0 0 0 0 oklch(from var(--rec) l c h / 0.14); }
+  50% { box-shadow: var(--shadow-xs), 0 0 0 6px oklch(from var(--rec) l c h / 0.14); }
+}
+.rec-live { display: flex; flex-direction: column; gap: 16px; }
+.rec-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.rec-badge {
+  display: inline-flex; align-items: center; gap: 8px; padding: 5px 12px 5px 10px; border-radius: 999px;
+  font-size: 0.8125rem; font-weight: 650; color: var(--danger); background: var(--danger-soft);
+}
+.rec-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--rec); animation: pulse-dot 1.6s ease-out infinite; }
+.rec-timer { font-size: clamp(2.25rem, 7vw, 3.25rem); line-height: 1; font-weight: 600; letter-spacing: -0.03em; }
+.rec-progress { height: 4px; border-radius: 999px; background: var(--surface-3); overflow: hidden; }
+.rec-progress > span { display: block; height: 100%; background: var(--rec); transform-origin: left; transition: transform 1s linear; }
+
+.meters { display: flex; flex-direction: column; gap: 10px; }
+.meter-row { display: flex; align-items: center; gap: 12px; }
+.meter-label { display: inline-flex; align-items: center; gap: 6px; width: 64px; flex: none; font-size: 0.875rem; font-weight: 550; color: var(--muted); }
+/* Segmented level meter: a masked gradient, with a "dark" cover that shrinks as the level rises */
+.meter {
+  --level: 0; position: relative; flex: 1; height: 16px; overflow: hidden; border-radius: 4px;
+  background: linear-gradient(90deg, var(--accent) 0 68%, oklch(0.78 0.15 75) 68% 88%, var(--rec) 88%);
+  -webkit-mask-image: repeating-linear-gradient(90deg, #000 0 6px, transparent 6px 9px);
+  mask-image: repeating-linear-gradient(90deg, #000 0 6px, transparent 6px 9px);
+}
+.meter-off {
+  position: absolute; inset: 0; background: var(--surface-3); transform-origin: right;
+  transform: scaleX(calc(1 - var(--level))); transition: transform 90ms linear;
+}
+
+.btn-stop { align-self: flex-start; background: var(--text); color: var(--bg); }
+.btn-stop:hover:not(:disabled) { background: oklch(from var(--text) calc(l + 0.1) c h); }
+
+.rec-wait { position: relative; display: flex; align-items: center; gap: 14px; padding-bottom: 12px; }
+.rec-wait > .icon { color: var(--accent-text); }
+.rec-wait p { margin-top: 2px; }
+.indeterminate { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; border-radius: 999px; background: var(--surface-3); overflow: hidden; }
+.indeterminate::after {
+  content: ''; position: absolute; inset: 0 auto 0 0; width: 35%; border-radius: inherit; background: var(--accent);
+  animation: indeterminate 1.3s var(--ease-out) infinite;
+}
+@keyframes indeterminate { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
+
+@media (max-width: 560px) {
+  .recorder { padding: 18px; }
+  .rec-actions > * { flex: 1 1 100%; }
+  .btn-stop { align-self: stretch; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .recorder.is-recording { animation: none; }
+  .rec-dot { animation: none; }
+  .indeterminate::after { animation: none; width: 100%; opacity: 0.5; }
+  .rec-progress > span, .meter-off { transition: none; }
+}

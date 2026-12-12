@@ -7,7 +7,7 @@ import { getAmplifyDataClientConfig } from '@aws-amplify/backend/function/runtim
 import { env } from '$amplify/env/transcribe-voice';
 import type { Schema } from '../../data/resource';
 import { MAX_VOICE_NOTE_SECONDS, MAX_VOICE_NOTES_PER_DAY } from '../shared/models';
-import { transcribeWav } from '../shared/voxtral';
+import { speechSeconds, transcribeWav } from '../shared/voxtral';
 
 const { resourceConfig, libraryOptions } = await getAmplifyDataClientConfig(env);
 Amplify.configure(resourceConfig, libraryOptions);
@@ -21,34 +21,7 @@ const BYTES_PER_SECOND = 32_000;
 const VOICE_PATH = /^meetings\/[\w-]+:[\w-]+\/voice\/[0-9a-f-]{36}\.wav$/;
 
 // Voxtral makes up text for silent clips (the browser filters them too, but the API is reachable without it).
-const FRAME_SAMPLES = 480;
-const SPEECH_RMS = 0.01;
 const MIN_SPEECH_SECONDS = 0.5;
-
-/** Seconds of 30 ms frames loud enough to be speech, in a 16 kHz 16-bit mono WAV. */
-function speechSeconds(wav: Uint8Array) {
-  const view = new DataView(wav.buffer, wav.byteOffset, wav.byteLength);
-  // Skip any chunk before "data" (some encoders add LIST or FLLR chunks).
-  let offset = 12;
-  while (offset + 8 <= wav.length) {
-    const id = String.fromCharCode(...wav.subarray(offset, offset + 4));
-    const size = view.getUint32(offset + 4, true);
-    if (id === 'data') break;
-    offset += 8 + size + (size % 2);
-  }
-  const start = offset + 8;
-  const samples = Math.floor((wav.length - start) / 2);
-  let loudFrames = 0;
-  for (let frame = 0; frame + FRAME_SAMPLES <= samples; frame += FRAME_SAMPLES) {
-    let sum = 0;
-    for (let i = frame; i < frame + FRAME_SAMPLES; i++) {
-      const v = view.getInt16(start + i * 2, true) / 0x8000;
-      sum += v * v;
-    }
-    if (Math.sqrt(sum / FRAME_SAMPLES) > SPEECH_RMS) loudFrames++;
-  }
-  return (loudFrames * FRAME_SAMPLES) / 16_000;
-}
 
 type Args = { path: string };
 type Result = { ok: boolean; text?: string; error?: string };

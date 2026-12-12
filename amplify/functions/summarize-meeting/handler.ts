@@ -122,9 +122,16 @@ export const handler = async (input: Input) => {
 
   const weekday = new Date(`${meetingDate}T12:00:00Z`).toLocaleDateString('es', { weekday: 'long', timeZone: 'UTC' });
   const hasMic = segments.some((s) => s.track === 'mic' && s.text);
-  const trackNote = hasMic
-    ? ''
-    : '\nEsta reunión no tiene pista "Yo" (es un archivo subido o solo audio del sistema): no uses "Yo" como hablante ni como responsable.';
+  const hasSys = segments.some((s) => s.track === 'sys' && s.text);
+  // Without "Ellos" (a phone in an in-person meeting), every voice is on the microphone: told that "Yo" lines are
+  // always "Yo", the model reasons in circles until it runs out of tokens without returning the minuta.
+  const trackNote = !hasMic
+    ? '\nEsta reunión no tiene pista "Yo" (es un archivo subido o solo audio del sistema): no uses "Yo" como hablante ni como responsable.'
+    : !hasSys
+      ? '\nEsta reunión no tiene pista "Ellos": un solo micrófono (por ejemplo, un teléfono en una reunión presencial) pudo captar a todas las personas. ' +
+        'Una línea "Yo:" puede incluir varias voces: sepáralas por el contexto como harías con "Ellos". "Yo" es quien grabó: quien dirige ' +
+        'la reunión y a quien los demás responden o agradecen por su nombre si se menciona; las demás personas son "Persona 1", "Persona 2"…'
+      : '';
 
   const response = await bedrock.send(
     new ConverseCommand({
@@ -136,7 +143,8 @@ export const handler = async (input: Input) => {
           content: [{ text: `Fecha de la reunión: ${weekday} ${meetingDate}${trackNote}\n\nTranscripción:\n${raw}` }],
         },
       ],
-      inferenceConfig: { maxTokens: 8000, temperature: 0 },
+      // Reasoning shares this budget with the minuta; long or ambiguous meetings used close to 8000.
+      inferenceConfig: { maxTokens: 16000, temperature: 0 },
       additionalModelRequestFields: { reasoning_effort: 'high' },
       toolConfig: {
         tools: [
@@ -153,7 +161,7 @@ export const handler = async (input: Input) => {
     }),
   );
   const toolUse = response.output?.message?.content?.find((c) => c.toolUse)?.toolUse;
-  if (!toolUse) throw new Error('The model did not return a minuta');
+  if (!toolUse) throw new Error(`The model did not return a minuta (stop reason: ${response.stopReason})`);
   const minuta = toolUse.input as unknown as Minuta;
   console.log('Minuta generated', { meetingId, tasks: minuta.tasks?.length ?? 0, decisions: minuta.decisions?.length ?? 0 });
 

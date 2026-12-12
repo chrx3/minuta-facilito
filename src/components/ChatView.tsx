@@ -143,22 +143,24 @@ export function ChatView() {
         <div ref={endRef} />
       </div>
 
-      <form className="chat-input" onSubmit={onSubmit}>
-        <textarea
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={onKeyDown}
-          placeholder="Escribe tu pregunta… (Enter envía, Shift+Enter hace un salto de línea)"
-          aria-label="Mensaje para el asistente"
-          maxLength={2000}
-          rows={2}
-          disabled={waiting}
-        />
-        <button type="submit" className="chat-send" disabled={sending || waiting || !text.trim()} aria-label="Enviar">
-          <ArrowUp className="icon" size={18} aria-hidden="true" />
-        </button>
-      </form>
-      {error && <p className="error">{error}</p>}
+      <div className="chat-dock">
+        <form className="chat-input" onSubmit={onSubmit}>
+          <textarea
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={onKeyDown}
+            placeholder="Escribe tu pregunta… (Enter envía, Shift+Enter hace un salto de línea)"
+            aria-label="Mensaje para el asistente"
+            maxLength={2000}
+            rows={2}
+            disabled={waiting}
+          />
+          <button type="submit" className="chat-send" disabled={sending || waiting || !text.trim()} aria-label="Enviar">
+            <ArrowUp className="icon" size={18} aria-hidden="true" />
+          </button>
+        </form>
+        {error && <p className="error" role="alert">{error}</p>}
+      </div>
     </section>
   )
 }

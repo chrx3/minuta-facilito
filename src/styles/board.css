@@ -1,9 +1,17 @@
-/* Kanban board */
+/* Kanban board. Columns stretch to the tallest one on purpose: each lane stays a
+   valid drop target at any scroll depth, so a bottom card can cross columns sideways. */
 .board { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+
+/* Page head: title block and filter form one group, tight against the board.
+   The actions box takes a fixed 300px basis (shrinking when needed) so the select
+   cannot grow with the longest project name nor collapse to its shortest option. */
+.board-head { margin-bottom: 16px; }
+.board-head .page-actions { flex: 0 1 300px; min-width: 0; }
+.board-head select { width: 100%; }
 
 /* Column radius = card radius (10) + column padding (8) */
 .column {
-  display: flex; flex-direction: column; min-height: 300px; padding: 8px; border-radius: 18px;
+  display: flex; flex-direction: column; min-height: 300px; padding: 8px; border-radius: var(--radius-lg);
   background: var(--surface-2); border: 1px solid transparent;
   transition: background-color var(--dur-base) var(--ease-out), border-color var(--dur-base) var(--ease-out),
     box-shadow var(--dur-base) var(--ease-out);
@@ -12,7 +20,8 @@
   background: var(--accent-soft); border-color: var(--accent);
   box-shadow: 0 0 0 4px oklch(from var(--accent) l c h / 0.12);
 }
-.column-head { display: flex; align-items: center; gap: 8px; padding: 8px 8px 12px; }
+/* More room above the heading than below it: the head groups with its column */
+.column-head { display: flex; align-items: center; gap: 8px; padding: 10px 8px 8px; }
 .column-head h3 { flex: 1; }
 .column-head .status-dot { width: 9px; height: 9px; }
 .status-dot.status-todo { color: var(--muted); opacity: 0.7; }
@@ -21,17 +30,20 @@
 
 .column.is-target .count { color: var(--accent-text); }
 
-.column-body { display: flex; flex-direction: column; gap: 8px; flex: 1; }
+.column-body { display: flex; flex-direction: column; gap: 10px; flex: 1; }
+/* A fixed-size hint box at the top of the lane; the lane below it stays plain.
+   Growing this box to the lane height turned an empty column into a giant dashed panel. */
 .column-empty {
-  display: flex; align-items: flex-start; justify-content: center; gap: 8px; flex: 1; min-height: 96px; padding-top: 30px;
-  border: 1px dashed var(--border-strong); border-radius: 10px; color: var(--muted); font-size: 0.8125rem; opacity: 0.8;
+  display: flex; align-items: center; justify-content: center; gap: 8px; flex: none; min-height: 160px; padding: 16px;
+  border: 1px dashed var(--border-strong); border-radius: var(--radius-sm); color: var(--muted); font-size: 0.8125rem; opacity: 0.8;
   animation: fade-in var(--dur-base) var(--ease-out) 150ms both;
 }
 
 /* ---------- Task card ---------- */
+/* Tight 6px inside a card's own group (head, title, meta); notes sit a step further down */
 .task-card {
-  position: relative; display: flex; flex-direction: column; gap: 8px; padding: 12px;
-  background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow-xs);
+  position: relative; display: flex; flex-direction: column; gap: 6px; padding: 12px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); box-shadow: var(--shadow-xs);
   cursor: grab; -webkit-touch-callout: none;
   transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
 }
@@ -44,12 +56,13 @@
 }
 
 .task-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; }
-.task-title { font-size: 0.9375rem; font-weight: 600; line-height: 1.35; letter-spacing: -0.005em; overflow-wrap: anywhere; }
+/* The title leads the card; the chip above it is context, so it stays quieter */
+.task-title { font-size: 1rem; font-weight: 600; line-height: 1.35; letter-spacing: -0.01em; overflow-wrap: anywhere; }
 
 .project-chip {
   --chip-hue: 205;
   display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-width: 0; padding: 3px 9px 3px 7px;
-  border-radius: 999px; background: var(--surface-2); font-size: 0.75rem; font-weight: 500; color: var(--text);
+  border-radius: 999px; background: var(--surface-2); font-size: 0.75rem; font-weight: 500; color: var(--muted);
 }
 .project-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: oklch(0.66 0.13 var(--chip-hue)); }
 .project-chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -64,18 +77,21 @@
 .grip-static { color: var(--muted); }
 
 .task-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; font-size: 0.8125rem; color: var(--muted); }
-.task-person { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
-.task-person-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 140px; }
+/* The assignee yields first (shrink + ellipsis) so the due chip stays on the same line */
+.task-person { display: inline-flex; align-items: center; gap: 6px; flex: 1 1 auto; min-width: 0; }
+.task-person-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mini-avatar {
   flex: none; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%;
   font-size: 0.6875rem; font-weight: 650; color: var(--accent-text); background: var(--accent-soft);
 }
-.due { display: inline-flex; align-items: center; gap: 5px; padding: 2px 7px 2px 6px; border-radius: 6px; font-variant-numeric: tabular-nums; }
+.due { flex: none; display: inline-flex; align-items: center; gap: 5px; padding: 2px 7px 2px 6px; border-radius: 6px; font-variant-numeric: tabular-nums; }
 .due-overdue { color: var(--danger); background: var(--danger-soft); font-weight: 600; }
 .due-today { color: var(--warn); background: var(--warn-soft); font-weight: 600; }
 .due-done { opacity: 0.8; }
 
-/* Notes. Agent notes carry the agent's identity; people's notes stay quiet. */
+/* Notes. Agent notes carry the agent's identity; people's notes stay quiet.
+   A note is commentary on the task, not part of its identity line: it sits further down. */
+.agent-note, .human-note { margin-top: 4px; }
 .agent-note {
   display: flex; gap: 8px; padding: 8px 10px 8px 8px; border-radius: 8px; background: var(--agent-soft);
   color: var(--text); font-size: 0.8125rem; line-height: 1.45;
@@ -110,14 +126,14 @@
 @keyframes sheen { to { background-position: -60% 0; } }
 
 .arrival-tag {
-  position: absolute; z-index: 2; top: -11px; left: 12px; display: inline-flex; align-items: center; gap: 5px;
+  position: absolute; z-index: 2; top: -9px; left: 12px; display: inline-flex; align-items: center; gap: 5px;
   padding: 3px 9px 3px 7px; border-radius: 999px; font-size: 0.6875rem; font-weight: 650; letter-spacing: 0.01em;
   color: oklch(1 0 0); background: var(--agent); box-shadow: 0 2px 8px oklch(from var(--agent) l c h / 0.4);
 }
 
 /* ---------- Move menu (portal) ---------- */
 .menu {
-  position: fixed; z-index: 60; min-width: 190px; padding: 6px; border-radius: 12px;
+  position: fixed; z-index: 60; min-width: 190px; max-width: calc(100vw - 24px); padding: 6px; border-radius: 12px;
   background: var(--surface); border: 1px solid var(--border-strong); box-shadow: var(--shadow-lg);
 }
 .menu-label { padding: 6px 10px 4px; font-size: 0.75rem; font-weight: 600; color: var(--muted); }
@@ -144,13 +160,29 @@
   flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9px;
   color: oklch(1 0 0); background: var(--agent);
 }
-.toast-text { min-width: 0; overflow-wrap: anywhere; }
+/* A long task title must not turn the toast into a full-width banner over the board */
+.toast-text {
+  min-width: 0; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+}
 .toast-text strong { color: var(--agent-ink); }
 
-.board-alert { justify-content: space-between; align-items: center; margin-bottom: 12px; }
+.board-alert { justify-content: space-between; align-items: center; margin-bottom: 16px; }
 .board-alert .icon-btn { width: 28px; height: 28px; }
 
 @keyframes fade-in { from { opacity: 0; } }
+
+/* Narrow desktop: three lanes still fit, but tighter so chips and names keep room */
+@media (min-width: 861px) and (max-width: 1100px) {
+  .board { gap: 12px; }
+  .task-card { padding: 10px 12px; }
+  .task-person-name { max-width: 110px; }
+}
+
+/* On wide screens the toasts dock to the corner instead of covering the middle lane */
+@media (min-width: 861px) {
+  .toasts { left: auto; right: max(24px, env(safe-area-inset-right)); transform: none; align-items: flex-end; }
+}
 
 @media (max-width: 860px) {
   /* One screen per column, swipe between them */
@@ -158,8 +190,15 @@
     display: flex; gap: 12px; overflow-x: auto; scroll-snap-type: x mandatory; overscroll-behavior-x: contain;
     margin-inline: -16px; padding: 4px 16px 12px; scrollbar-width: none;
   }
+  .board::-webkit-scrollbar { display: none; }
   .board > * { flex: 0 0 min(84vw, 360px); scroll-snap-align: center; }
   .toasts { bottom: calc(88px + env(safe-area-inset-bottom)); }
+}
+
+@media (max-width: 560px) {
+  /* The filter takes the full row under the title, aligned with it on both edges */
+  .board-head .page-actions { flex: 1 1 100%; }
+  .board-head select { flex: 1; width: 100%; }
 }
 
 @media (prefers-reduced-motion: reduce) {

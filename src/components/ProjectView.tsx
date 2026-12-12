@@ -41,7 +41,7 @@ export function ProjectView({ projectId, onOpenMeeting, onBack }: {
   }, [projectId, attempt])
 
   return (
-    <section>
+    <section className="project-view">
       <button className="link back" onClick={onBack}><ChevronLeft className="icon" size={16} aria-hidden="true" />Proyectos</button>
       <div className="page-head">
         <div>
@@ -50,44 +50,50 @@ export function ProjectView({ projectId, onOpenMeeting, onBack }: {
         </div>
       </div>
 
-      <RecorderPanel projectId={projectId} onCreated={onOpenMeeting} />
+      <div className="project-layout">
+        <div className="project-recorder">
+          <RecorderPanel projectId={projectId} onCreated={onOpenMeeting} />
+        </div>
 
-      <div className="section-head">
-        <h3 className="section-title">Reuniones{meetingsLoaded && meetings.length > 0 && <span className="count num">{meetings.length}</span>}</h3>
+        <div className="project-meetings">
+          <div className="section-head">
+            <h3 className="section-title">Reuniones{meetingsLoaded && meetings.length > 0 && <span className="count num">{meetings.length}</span>}</h3>
+          </div>
+          {loadError ? (
+            <ErrorState title="No pudimos cargar las reuniones" message={loadError} onRetry={() => { setLoadError(null); setMeetingsLoaded(false); setProjectLoaded(false); setAttempt((n) => n + 1) }} />
+          ) : !meetingsLoaded ? (
+            <SkeletonGroup label="Cargando reuniones…" className="list">
+              {[0, 1, 2].map((i) => (
+                <div key={i} className="row-button is-skeleton">
+                  <Skeleton className="row-tile" />
+                  <Skeleton className="skeleton-title" style={{ flex: 1 }} />
+                  <Skeleton className="skeleton-chip" />
+                </div>
+              ))}
+            </SkeletonGroup>
+          ) : meetings.length === 0 ? (
+          <EmptyState icon={Mic} title="Aún no hay reuniones en este proyecto">
+            Graba tu primera reunión con el panel de grabación, o sube un audio o video. Generamos la minuta y las tareas por ti.
+          </EmptyState>
+        ) : (
+          <ul className="list">
+            {meetings.map((m, index) => (
+              <motion.li key={m.id} custom={index} variants={itemVariants} initial="initial" animate="animate">
+                <button className="row-button" onClick={() => onOpenMeeting(m.id)}>
+                  <span className="row-tile"><Mic className="icon" size={18} aria-hidden="true" /></span>
+                  <span className="row-main">
+                    <strong>{m.title}</strong>
+                    <span className="meta row-date"><CalendarDays className="icon" size={13} aria-hidden="true" />{formatDateTime(m.createdAt)}</span>
+                  </span>
+                  <MeetingStatusBadge status={m.status} />
+                  <ChevronRight className="icon row-arrow" size={18} aria-hidden="true" />
+                </button>
+              </motion.li>
+            ))}
+          </ul>
+        )}
+        </div>
       </div>
-      {loadError ? (
-        <ErrorState title="No pudimos cargar las reuniones" message={loadError} onRetry={() => { setLoadError(null); setMeetingsLoaded(false); setProjectLoaded(false); setAttempt((n) => n + 1) }} />
-      ) : !meetingsLoaded ? (
-        <SkeletonGroup label="Cargando reuniones…" className="list">
-          {[0, 1, 2].map((i) => (
-            <div key={i} className="row-button is-skeleton">
-              <Skeleton className="row-tile" />
-              <Skeleton className="skeleton-title" style={{ flex: 1 }} />
-              <Skeleton className="skeleton-chip" />
-            </div>
-          ))}
-        </SkeletonGroup>
-      ) : meetings.length === 0 ? (
-        <EmptyState icon={Mic} title="Aún no hay reuniones en este proyecto">
-          Graba tu primera reunión con el panel de arriba, o sube un audio o video. Generamos la minuta y las tareas por ti.
-        </EmptyState>
-      ) : (
-        <ul className="list">
-          {meetings.map((m, index) => (
-            <motion.li key={m.id} custom={index} variants={itemVariants} initial="initial" animate="animate">
-              <button className="row-button" onClick={() => onOpenMeeting(m.id)}>
-                <span className="row-tile"><Mic className="icon" size={18} aria-hidden="true" /></span>
-                <span className="row-main">
-                  <strong>{m.title}</strong>
-                  <span className="meta row-date"><CalendarDays className="icon" size={13} aria-hidden="true" />{formatDateTime(m.createdAt)}</span>
-                </span>
-                <MeetingStatusBadge status={m.status} />
-                <ChevronRight className="icon row-arrow" size={18} aria-hidden="true" />
-              </button>
-            </motion.li>
-          ))}
-        </ul>
-      )}
     </section>
   )
 }

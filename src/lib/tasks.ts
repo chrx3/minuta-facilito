@@ -75,7 +75,8 @@ export type Columns = Record<TaskStatus, string[]>
 
 export function groupByColumn(tasks: Task[]): Record<TaskStatus, Task[]> {
   const columns = { TODO: [], IN_PROGRESS: [], DONE: [] } as Record<TaskStatus, Task[]>
-  for (const task of tasks) columns[statusOf(task)].push(task)
+  // Statuses outside the board columns (such as tasks still proposed by a meeting) are not shown.
+  for (const task of tasks) columns[statusOf(task)]?.push(task)
   for (const col of TASK_COLUMNS) columns[col.status] = sortTasks(columns[col.status])
   return columns
 }

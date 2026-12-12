@@ -50,9 +50,9 @@ function CopyButton({ value, label }: { value: string; label: string }) {
   )
 }
 
-function CopyBlock({ value, label }: { value: string; label: string }) {
+function CopyBlock({ value, label, className = '' }: { value: string; label: string; className?: string }) {
   return (
-    <div className="copy-block">
+    <div className={className ? `copy-block ${className}` : 'copy-block'}>
       <pre>{value}</pre>
       <CopyButton value={value} label={label} />
     </div>
@@ -157,15 +157,21 @@ export function AgentsView() {
                   animate={{ opacity: 1, y: 0, transition: { duration: 0.22, ease: EASE_OUT } }}
                   exit={{ opacity: 0, transition: { duration: 0.12 } }}
                 >
-                  <p className="callout is-warn">
-                    <TriangleAlert className="icon" size={16} aria-hidden="true" />
-                    <span><strong>Copia el token ahora:</strong> no lo volveremos a mostrar.</span>
-                  </p>
-                  <CopyBlock value={newToken} label="Copiar token" />
-                  <p className="hint">Claude Code:</p>
-                  <CopyBlock value={claudeCommand(newToken)} label="Copiar comando de Claude Code" />
-                  <p className="hint">Otros clientes MCP (Cursor, VS Code…):</p>
-                  <CopyBlock value={jsonConfig(newToken)} label="Copiar configuración JSON" />
+                  <div className="copy-group">
+                    <p className="callout is-warn">
+                      <TriangleAlert className="icon" size={16} aria-hidden="true" />
+                      <span><strong>Copia el token ahora:</strong> no lo volveremos a mostrar.</span>
+                    </p>
+                    <CopyBlock value={newToken} label="Copiar token" className="is-token" />
+                  </div>
+                  <div className="copy-group">
+                    <p className="copy-label">Claude Code:</p>
+                    <CopyBlock value={claudeCommand(newToken)} label="Copiar comando de Claude Code" />
+                  </div>
+                  <div className="copy-group">
+                    <p className="copy-label">Otros clientes MCP (Cursor, VS Code…):</p>
+                    <CopyBlock value={jsonConfig(newToken)} label="Copiar configuración JSON" />
+                  </div>
                 </motion.div>
               )}
             </AnimatePresence>

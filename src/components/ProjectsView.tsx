@@ -54,15 +54,18 @@ export function ProjectsView({ onOpen }: { onOpen: (projectId: string) => void }
           <h2>Proyectos</h2>
           <p className="page-sub">Cada proyecto reúne sus reuniones, minutas y tareas.</p>
         </div>
+        {loaded && projects.length > 0 && (
+          <p className="meta num project-count">{projects.length} {projects.length === 1 ? 'proyecto' : 'proyectos'}</p>
+        )}
       </div>
 
       <form className="card create-card" onSubmit={createProject}>
         <div className="inline-form">
-          <div className="field">
+          <div className="field project-create-name">
             <Folder className="icon" size={18} aria-hidden="true" />
             <input ref={nameInput} placeholder="Nombre del proyecto" aria-label="Nombre del proyecto" value={name} onChange={(e) => setName(e.target.value)} required />
           </div>
-          <div className="field">
+          <div className="field project-create-description">
             <TextCursorInput className="icon" size={18} aria-hidden="true" />
             <input placeholder="Descripción (opcional)" aria-label="Descripción del proyecto" value={description} onChange={(e) => setDescription(e.target.value)} />
           </div>
@@ -81,8 +84,11 @@ export function ProjectsView({ onOpen }: { onOpen: (projectId: string) => void }
           {[0, 1, 2].map((i) => (
             <div key={i} className="card project-card is-skeleton">
               <Skeleton className="project-tile" />
-              <Skeleton className="skeleton-title" />
-              <Skeleton className="skeleton-line" style={{ width: '85%' }} />
+              <span className="project-card-body">
+                <Skeleton className="skeleton-title" />
+                <Skeleton className="skeleton-line" style={{ width: '85%' }} />
+              </span>
+              <Skeleton className="project-skeleton-arrow" />
             </div>
           ))}
         </SkeletonGroup>

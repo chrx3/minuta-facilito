@@ -1,11 +1,14 @@
 /* Meeting recorder */
-.recorder { max-width: 720px; margin-bottom: 32px; padding: 24px; transition: border-color var(--dur-base) var(--ease-out), box-shadow var(--dur-base) var(--ease-out); }
+.recorder { display: flex; flex-direction: column; gap: 16px; margin-bottom: 32px; padding: 24px; transition: border-color var(--dur-base) var(--ease-out), box-shadow var(--dur-base) var(--ease-out); }
 .recorder .callout { margin: 0; }
-.rec-form { display: flex; flex-direction: column; gap: 14px; }
+.rec-form { display: flex; flex-direction: column; gap: 12px; }
+/* Rhythm: tight inside a group, generous before the next one */
+.rec-form > .switch-row { margin-top: 8px; }
+.rec-form > .callout.is-warn { margin-top: 8px; }
 .rec-head { display: flex; gap: 14px; align-items: flex-start; }
 .rec-head h3 { margin-bottom: 2px; font-size: 1.0625rem; }
+.rec-head .hint { max-width: 65ch; }
 .rec-icon { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 14px; color: var(--accent-text); background: var(--accent-soft); }
-.rec-actions { margin-top: 4px; }
 
 .btn-rec { gap: 10px; }
 .rec-dot-static { width: 10px; height: 10px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 3px oklch(1 0 0 / 0.3); }
@@ -44,7 +47,7 @@
   transform: scaleX(calc(1 - var(--level))); transition: transform 90ms linear;
 }
 
-.btn-stop { align-self: flex-start; background: var(--text); color: var(--bg); }
+.btn-stop { align-self: stretch; background: var(--text); color: var(--bg); }
 .btn-stop:hover:not(:disabled) { background: oklch(from var(--text) calc(l + 0.1) c h); }
 
 .rec-wait { position: relative; display: flex; align-items: center; gap: 14px; padding-bottom: 12px; }
@@ -60,7 +63,6 @@
 @media (max-width: 560px) {
   .recorder { padding: 18px; }
   .rec-actions > * { flex: 1 1 100%; }
-  .btn-stop { align-self: stretch; }
 }
 @media (prefers-reduced-motion: reduce) {
   .recorder.is-recording { animation: none; }

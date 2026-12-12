@@ -511,16 +511,17 @@ export function BoardView({ onGoToProjects }: { onGoToProjects?: () => void }) {
     onDragCancel: ({ active }) => `Cancelaste el movimiento de «${titleOf(active.id)}».`,
   }
 
-  const openCount = tasks.filter((t) => statusOf(t) !== 'DONE').length
+  const boardTasks = tasks.filter((t) => TASK_COLUMNS.some((c) => c.status === statusOf(t)))
+  const openCount = boardTasks.filter((t) => statusOf(t) !== 'DONE').length
 
   return (
     <section className="board-view">
-      <div className="page-head">
+      <div className="page-head board-head">
         <div>
           <h2>Mi tablero</h2>
           {loaded && tasks.length > 0 && (
             <p className="page-sub num">
-              {openCount === 1 ? '1 tarea abierta' : `${openCount} tareas abiertas`} · {tasks.length} en total
+              {openCount === 1 ? '1 tarea abierta' : `${openCount} tareas abiertas`} · {boardTasks.length} en total
             </p>
           )}
         </div>

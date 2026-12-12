@@ -4,13 +4,18 @@
 .section-head { margin-bottom: 12px; }
 
 /* ---------- Projects ---------- */
-.create-card { margin-bottom: 24px; padding: 16px; }
+.create-card { margin-bottom: 28px; padding: 16px; }
 .create-card .inline-form { align-items: stretch; }
 .create-card .error { margin-top: 10px; }
+/* Name leads at a measured width; the optional description absorbs the slack */
+.create-card .project-create-name { flex: 0 1 280px; }
+.create-card .project-create-description { flex: 1 1 220px; }
+.project-count { white-space: nowrap; }
 
-.cards { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; }
+.cards { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: 16px; }
+.cards > li { display: flex; min-width: 0; }
 .card-button {
-  width: 100%; min-height: 0; text-align: left; font-weight: 400; color: var(--text); cursor: pointer;
+  width: 100%; height: 100%; min-height: 0; text-align: left; font-weight: 400; color: var(--text); cursor: pointer;
   background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow-xs);
   transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out),
     transform var(--dur-fast) var(--ease-out);
@@ -18,7 +23,9 @@
 .card-button:hover:not(:disabled) { background: var(--surface); border-color: var(--accent); box-shadow: var(--shadow-md); transform: translateY(-2px); }
 .card-button:active:not(:disabled) { transform: translateY(0) scale(0.99); }
 .project-card { display: flex; align-items: center; gap: 14px; padding: 16px; }
-.project-card.is-skeleton { align-items: flex-start; flex-direction: column; box-shadow: none; }
+.project-card.is-skeleton { box-shadow: none; }
+.project-card.is-skeleton .project-card-body { gap: 8px; }
+.project-skeleton-arrow { flex: none; width: 18px; height: 18px; border-radius: 6px; }
 .project-tile {
   --chip-hue: 205; flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px;
   color: oklch(0.42 0.12 var(--chip-hue)); background: oklch(0.94 0.04 var(--chip-hue));
@@ -46,8 +53,20 @@
 .row-tile { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; color: var(--accent-text); background: var(--accent-soft); }
 .skeleton.row-tile { background: var(--surface-3); }
 .row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.row-main strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row-main strong {
+  display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere;
+}
 .row-date { display: inline-flex; align-items: center; gap: 6px; }
+
+/* Project detail: recorder and meetings share one measure on narrow screens;
+   on wide screens the recorder takes a fixed column and the list uses the rest */
+.project-layout { display: flex; flex-direction: column; min-width: 0; }
+.project-recorder { min-width: 0; max-width: 720px; }
+.project-meetings { min-width: 0; max-width: 720px; }
+@media (min-width: 1024px) {
+  .project-layout { display: grid; grid-template-columns: 400px minmax(0, 1fr); gap: 24px; align-items: start; }
+  .project-meetings { max-width: none; }
+}
 
 /* ---------- Meeting ---------- */
 .meeting-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin-top: 8px; }
@@ -93,6 +112,7 @@
 .turn-speaker { color: var(--accent-text); }
 
 /* ---------- Agents ---------- */
+.agents .page-sub { max-width: 65ch; }
 .agents-grid { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 20px; align-items: start; }
 .agents-main { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
 .agents-tools { position: sticky; top: calc(var(--topbar-h) + 16px); }
@@ -100,30 +120,42 @@
 .tool-list li { display: flex; flex-direction: column; gap: 4px; font-size: 0.875rem; color: var(--muted); }
 .tool-list code { align-self: flex-start; padding: 2px 8px; border-radius: 6px; color: var(--text); background: var(--surface-2); overflow-wrap: anywhere; }
 
-.card .inline-form + .callout, .card .callout + .copy-block { margin-top: 12px; }
-.new-token { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border); }
+.card .inline-form + .callout { margin-top: 12px; }
+.new-token { display: flex; flex-direction: column; gap: 16px; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border); }
+.copy-group { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.copy-label { margin: 0; font-size: 0.8125rem; font-weight: 600; color: var(--text); }
 .copy-block { display: flex; gap: 8px; align-items: flex-start; }
 .copy-block pre {
   flex: 1; min-width: 0; margin: 0; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--surface-2);
   font: 0.75rem/1.55 ui-monospace, 'SF Mono', Menlo, Consolas, monospace; white-space: pre-wrap; word-break: break-all;
 }
+.copy-block.is-token pre { background: var(--accent-soft); }
 .copy-btn { flex: none; }
 .copy-icon { position: relative; display: inline-grid; place-items: center; width: 16px; height: 16px; }
 
 .token-row { display: flex; align-items: center; gap: 14px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); }
 .token-row .row-tile { width: 36px; height: 36px; border-radius: 10px; }
 .token-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.token-main strong { overflow-wrap: anywhere; }
 .token-confirm { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
-.endpoint { margin-top: 16px; overflow-wrap: anywhere; }
+.token-confirm .hint { flex: 1 1 200px; text-align: right; }
+.endpoint { margin-top: 20px; padding-top: 12px; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+.endpoint code { padding: 1px 6px; border-radius: 6px; background: var(--surface-2); }
 
-@media (max-width: 960px) {
+@media (max-width: 1100px) {
   .agents-grid { grid-template-columns: minmax(0, 1fr); }
   .agents-tools { position: static; order: 2; }
+}
+@media (max-width: 560px) {
+  .copy-block { flex-direction: column; }
+  .copy-btn { align-self: flex-end; }
+  .token-confirm .hint { flex-basis: 100%; text-align: left; }
 }
 @media (max-width: 560px) {
   .create-card .field, .create-card button[type='submit'], .inline-form .field, .inline-form > button { flex: 1 1 100%; }
   .row-button { padding: 12px; gap: 10px; }
   .row-arrow { display: none; }
+  .cards { gap: 12px; }
   .turn { grid-template-columns: 1fr; gap: 0; }
   .token-row { flex-wrap: wrap; }
   .token-confirm { justify-content: flex-start; }
@@ -135,6 +167,11 @@
 
 /* ---------- Record shortcut ---------- */
 .record-view { max-width: 820px; margin: 0 auto; }
-.record-project { display: flex; flex-direction: column; gap: 8px; padding: 16px; margin-bottom: 16px; }
+.record-view .page-sub { max-width: 65ch; }
+.record-project { display: flex; flex-direction: column; gap: 8px; padding: 20px; margin-bottom: 20px; }
 .record-project label { font-weight: 600; font-size: 0.875rem; }
 .record-project .inline-form { margin: 4px 0 0; }
+.record-project .inline-form > input { flex: 1 1 180px; min-width: 0; }
+@media (max-width: 560px) {
+  .record-project .inline-form > input { flex-basis: 100%; }
+}

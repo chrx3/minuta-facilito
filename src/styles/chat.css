@@ -1,0 +1,55 @@
+/* Assistant chat */
+.chat {
+  max-width: 820px; margin: 0 auto; display: flex; flex-direction: column;
+  min-height: calc(100dvh - var(--topbar-h) - 84px);
+}
+.chat-log { flex: 1; display: flex; flex-direction: column; gap: 12px; padding: 4px 0 16px; }
+
+.chat-empty {
+  display: flex; flex-direction: column; align-items: center; text-align: center; gap: 10px;
+  margin: 40px auto 0; max-width: 560px; color: var(--muted);
+}
+.chat-empty-icon {
+  display: grid; place-items: center; width: 48px; height: 48px; border-radius: 14px;
+  color: var(--accent-text); background: var(--accent-soft);
+}
+.suggestions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+
+.bubble {
+  max-width: min(85%, 640px); padding: 10px 14px; border-radius: var(--radius-lg);
+  background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow-xs);
+  overflow-wrap: anywhere;
+}
+.bubble p { margin: 0 0 6px; }
+.bubble p:last-child { margin-bottom: 0; }
+.bubble ul, .bubble ol { margin: 4px 0 8px; padding-left: 20px; }
+.bubble li { margin: 2px 0; }
+.from-user {
+  align-self: flex-end; color: var(--on-accent); background: var(--accent); border-color: transparent;
+  border-bottom-right-radius: 6px;
+}
+.from-assistant { align-self: flex-start; border-bottom-left-radius: 6px; }
+.bubble.failed { background: var(--danger-soft); border-color: var(--danger-border); }
+
+.bubble .steps { list-style: none; padding: 0; margin: 0 0 8px; display: flex; flex-direction: column; gap: 2px; }
+.bubble .steps:last-child { margin-bottom: 0; }
+.steps li { display: flex; align-items: center; gap: 6px; font-size: 0.8125rem; color: var(--muted); }
+.steps .icon { color: var(--accent-text); }
+.thinking { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+
+.chat-input {
+  position: sticky; bottom: 16px; display: flex; gap: 8px; align-items: flex-end;
+  padding: 8px; border: 1px solid var(--border-strong); border-radius: var(--radius-lg);
+  background: var(--surface); box-shadow: var(--shadow-md);
+}
+.chat-input:focus-within { border-color: var(--accent); }
+.chat-input textarea {
+  flex: 1; resize: none; border: none; box-shadow: none; background: transparent; min-height: 44px; padding: 8px;
+}
+.chat-input textarea:focus { outline: none; box-shadow: none; }
+.chat-send { width: 40px; height: 40px; min-height: 0; padding: 0; border-radius: 12px; }
+
+@media (max-width: 720px) {
+  .chat-input { bottom: calc(72px + env(safe-area-inset-bottom)); }
+  .bubble { max-width: 92%; }
+}

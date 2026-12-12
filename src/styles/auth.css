@@ -1,0 +1,138 @@
+/* Amplify UI (login) mapped to our tokens, so it follows light and dark automatically.
+   Declared on [data-amplify-theme] too: Amplify redefines its variables on that element. */
+:root,
+[data-amplify-theme] {
+  --amplify-fonts-default-variable: ui-sans-serif, system-ui, -apple-system, 'Segoe UI Variable Text', 'Segoe UI', Roboto, sans-serif;
+  --amplify-fonts-default-static: ui-sans-serif, system-ui, -apple-system, 'Segoe UI Variable Text', 'Segoe UI', Roboto, sans-serif;
+  --amplify-colors-brand-primary-10: var(--accent-soft);
+  --amplify-colors-brand-primary-20: var(--accent-soft-strong);
+  --amplify-colors-brand-primary-40: #5fb8aa;
+  --amplify-colors-brand-primary-60: var(--accent);
+  --amplify-colors-brand-primary-80: var(--accent);
+  --amplify-colors-brand-primary-90: var(--accent-hover);
+  --amplify-colors-brand-primary-100: var(--accent-hover);
+  --amplify-colors-font-primary: var(--text);
+  --amplify-colors-font-secondary: var(--muted);
+  --amplify-colors-font-interactive: var(--accent-text);
+  --amplify-colors-font-hover: var(--accent-text);
+  --amplify-colors-font-focus: var(--accent-text);
+  --amplify-colors-font-active: var(--accent-text);
+  --amplify-colors-background-primary: var(--surface);
+  --amplify-colors-background-secondary: var(--surface-2);
+  --amplify-colors-border-primary: var(--border-strong);
+  --amplify-colors-border-focus: var(--accent);
+  --amplify-colors-border-pressed: var(--accent);
+  --amplify-components-button-border-radius: var(--radius-sm);
+  --amplify-components-fieldcontrol-border-radius: var(--radius-sm);
+  --amplify-components-fieldcontrol-focus-border-color: var(--accent);
+  --amplify-components-fieldcontrol-focus-box-shadow: 0 0 0 3px var(--accent-soft-strong);
+  --amplify-components-button-primary-background-color: var(--accent);
+  --amplify-components-button-primary-border-color: var(--accent);
+  --amplify-components-button-primary-color: var(--on-accent);
+  --amplify-components-button-primary-hover-background-color: var(--accent-hover);
+  --amplify-components-button-primary-hover-border-color: var(--accent-hover);
+  --amplify-components-button-primary-hover-color: var(--on-accent);
+  --amplify-components-button-primary-focus-background-color: var(--accent-hover);
+  --amplify-components-button-primary-focus-border-color: var(--accent-hover);
+  --amplify-components-button-primary-focus-color: var(--on-accent);
+  --amplify-components-button-primary-focus-box-shadow: 0 0 0 3px var(--accent-soft-strong);
+  --amplify-components-button-primary-active-background-color: var(--accent-hover);
+  --amplify-components-button-primary-active-border-color: var(--accent-hover);
+  --amplify-components-button-primary-active-color: var(--on-accent);
+  --amplify-components-button-link-color: var(--accent-text);
+  --amplify-components-button-link-hover-background-color: var(--accent-soft);
+  --amplify-components-button-link-hover-color: var(--accent-text);
+  --amplify-components-button-link-focus-background-color: var(--accent-soft);
+  --amplify-components-button-link-focus-color: var(--accent-text);
+  --amplify-components-button-link-active-background-color: var(--accent-soft-strong);
+  --amplify-components-button-link-active-color: var(--accent-text);
+  --amplify-components-tabs-item-active-color: var(--accent-text);
+  --amplify-components-tabs-item-active-border-color: var(--accent);
+  --amplify-components-tabs-item-border-color: var(--border-strong);
+  --amplify-colors-border-secondary: var(--border);
+  --amplify-colors-border-tertiary: var(--border);
+  --amplify-components-tabs-item-hover-color: var(--accent-text);
+  --amplify-components-tabs-item-focus-color: var(--accent-text);
+  --amplify-components-authenticator-router-background-color: transparent;
+  --amplify-components-authenticator-router-border-width: 0;
+  --amplify-components-authenticator-router-box-shadow: none;
+  --amplify-components-authenticator-form-padding: 0;
+}
+
+/* The Authenticator sits inside our own card: no second box around it */
+.auth-card [data-amplify-authenticator] { display: block; padding: 0; }
+.auth-card [data-amplify-authenticator] [data-amplify-container] { width: 100%; max-width: none; }
+.auth-card [data-amplify-authenticator] [data-amplify-router] { background: transparent; border: 0; box-shadow: none; }
+.auth-card [data-amplify-authenticator] [data-amplify-form] { padding: 0; }
+.auth-card [data-amplify-authenticator] [data-amplify-footer] { padding-bottom: 0; }
+.auth-card [data-amplify-authenticator] [role='tablist'] { margin-bottom: 16px; }
+.auth-card .amplify-tabs__item { font-weight: 550; }
+.auth-card .amplify-button--primary { min-height: 44px; font-weight: 600; }
+.auth-card .amplify-input, .auth-card .amplify-select { min-height: 42px; }
+.auth-card .amplify-field__show-password { border-radius: var(--radius-sm); }
+
+/* ---------- Login screen ---------- */
+.auth-page {
+  min-height: 100dvh; margin: 0 auto; max-width: 1180px;
+  display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(360px, 440px); align-items: center;
+  gap: clamp(32px, 6vw, 88px); padding: clamp(24px, 5vw, 64px);
+}
+.auth-bg {
+  position: fixed; inset: 0; z-index: -1; pointer-events: none;
+  background: radial-gradient(60rem 36rem at 12% -8%, oklch(from var(--accent) l c h / 0.12), transparent 70%),
+    radial-gradient(44rem 30rem at 100% 100%, oklch(from var(--agent) l c h / 0.07), transparent 70%);
+}
+.auth-hero { display: flex; flex-direction: column; gap: 28px; min-width: 0; }
+.auth-brand { display: inline-flex; align-items: center; gap: 10px; font-size: 1.125rem; font-weight: 650; letter-spacing: -0.01em; }
+.auth-title {
+  font-size: clamp(1.9rem, 3.6vw, 2.75rem); line-height: 1.1; font-weight: 700; letter-spacing: -0.03em; max-width: 20ch;
+}
+.auth-title .hl { color: var(--accent-text); }
+.auth-flow {
+  list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, max-content); gap: 10px 32px;
+  color: var(--muted); font-size: 0.875rem;
+}
+.auth-flow li { display: inline-flex; align-items: center; gap: 10px; }
+.auth-flow .icon { color: var(--accent-text); }
+
+.auth-card {
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg);
+  padding: 28px; box-shadow: var(--shadow-md); display: flex; flex-direction: column; gap: 18px;
+}
+.auth-card h2 { font-size: 1.25rem; }
+.demo-login { display: flex; flex-direction: column; gap: 10px; }
+.demo-login button { width: 100%; }
+.demo-login .hint { text-align: center; }
+.auth-divider { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 0.8125rem; }
+.auth-divider::before, .auth-divider::after { content: ''; flex: 1; height: 1px; background: var(--border); }
+
+/* Illustrative mini board on the login screen */
+.hero-board {
+  background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-lg);
+  padding: 8px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px;
+  box-shadow: var(--shadow-md); user-select: none;
+}
+.hero-col { display: flex; flex-direction: column; gap: 8px; min-height: 176px; padding: 6px; }
+.hero-col h4 { display: flex; align-items: center; gap: 6px; font-size: 0.75rem; font-weight: 600; color: var(--muted); padding: 2px 2px 4px; }
+.hero-card {
+  background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 9px 10px;
+  font-size: 0.8125rem; font-weight: 550; line-height: 1.3; box-shadow: var(--shadow-xs);
+}
+.hero-card.is-moving { border-color: var(--agent-ring); box-shadow: 0 0 0 3px oklch(from var(--agent) l c h / 0.16), var(--shadow-sm); }
+.hero-note {
+  display: flex; gap: 6px; margin-top: 7px; padding: 6px 8px; border-radius: 8px; font-weight: 450;
+  font-size: 0.75rem; color: var(--agent-ink); background: var(--agent-soft);
+}
+.hero-note .icon { margin-top: 1px; }
+.hero-caption { margin-top: -12px; font-size: 0.8125rem; color: var(--muted); }
+
+@media (max-width: 940px) {
+  .auth-page { grid-template-columns: minmax(0, 1fr); align-items: start; gap: 28px; }
+  .auth-hero { gap: 20px; }
+  .auth-title { max-width: 26ch; }
+}
+@media (max-width: 560px) {
+  .auth-page { padding: 20px 16px 32px; }
+  .auth-card { padding: 20px; border-radius: var(--radius); }
+  .hero-board, .hero-caption, .auth-flow { display: none; }
+}

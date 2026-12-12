@@ -1,7 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { fetchAuthSession } from 'aws-amplify/auth'
 import { uploadData } from 'aws-amplify/storage'
+import { Info, LoaderCircle, Mic, Monitor, Square, TriangleAlert, Upload, Users, type LucideIcon } from 'lucide-react'
+import { AnimatePresence, motion } from 'motion/react'
 import { client } from '../lib/client'
+import { formatClock } from '../lib/format'
+import { EASE_OUT } from '../lib/motion'
 import {
   MAX_MINUTES,
   MeetingRecorder,
@@ -142,57 +146,140 @@ export function RecorderPanel({ projectId, onCreated }: { projectId: string; onC
     }
   }
 
-  const mm = String(Math.floor(elapsed / 60)).padStart(2, '0')
-  const ss = String(elapsed % 60).padStart(2, '0')
+  // The raw peak is small for normal speech; a square root curve makes the bar read like a level meter.
+  const shown = (level: number) => Math.min(1, Math.sqrt(level) * 1.15)
 
   return (
-    <div className="recorder card">
-      {phase === 'idle' && (
-        <form onSubmit={start}>
-          <h3>Nueva reunión</h3>
-          <input placeholder="Título (opcional)" value={title} onChange={(e) => setTitle(e.target.value)} />
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={captureSystem}
-              disabled={!supportsSystemAudio()}
-              onChange={(e) => setCaptureSystem(e.target.checked)}
-            />
-            Grabar también a los demás (audio de Zoom, Meet, Teams…)
-          </label>
-          {!supportsSystemAudio() && (
-            <p className="hint">Para grabar a los demás participantes usa Chrome o Edge. Aquí puedes grabar tu micrófono o subir un archivo.</p>
+    <div className={phase === 'recording' ? 'recorder card is-recording' : 'recorder card'}>
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.div
+          key={phase}
+          initial={{ opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0, transition: { duration: 0.2, ease: EASE_OUT } }}
+          exit={{ opacity: 0, transition: { duration: 0.1 } }}
+        >
+          {phase === 'idle' && (
+            <form className="rec-form" onSubmit={start}>
+              <div className="rec-head">
+                <span className="rec-icon"><Mic className="icon" size={20} aria-hidden="true" /></span>
+                <div>
+                  <h3>Nueva reunión</h3>
+                  <p className="hint">Graba tu micrófono y, si quieres, a los demás participantes. Al terminar, generamos la minuta.</p>
+                </div>
+              </div>
+              <input placeholder="Título (opcional)" aria-label="Título de la reunión" value={title} onChange={(e) => setTitle(e.target.value)} />
+              <label className={supportsSystemAudio() ? 'switch-row' : 'switch-row is-disabled'}>
+                <input
+                  type="checkbox"
+                  role="switch"
+                  className="switch"
+                  checked={captureSystem}
+                  disabled={!supportsSystemAudio()}
+                  onChange={(e) => setCaptureSystem(e.target.checked)}
+                />
+                <span className="switch-text">
+                  <strong>Grabar también a los demás</strong>
+                  <span>Audio de Zoom, Meet, Teams…</span>
+                </span>
+              </label>
+              {!supportsSystemAudio() && (
+                <p className="callout is-info">
+                  <Info className="icon" size={16} aria-hidden="true" />
+                  <span>Para grabar a los demás participantes usa Chrome o Edge. Aquí puedes grabar tu micrófono o subir un archivo.</span>
+                </p>
+              )}
+              {captureSystem && (
+                <p className="callout is-info">
+                  <Monitor className="icon" size={16} aria-hidden="true" />
+                  <span>Chrome te pedirá qué compartir: elige la ventana de la reunión o la pantalla completa y activa <b>"Compartir audio"</b>.</span>
+                </p>
+              )}
+              <p className="callout is-warn">
+                <TriangleAlert className="icon" size={16} aria-hidden="true" />
+                <span>Avisa a los participantes antes de grabar. No grabes datos sensibles.</span>
+              </p>
+              <div className="row rec-actions">
+                <button type="submit" className="btn-lg btn-rec"><span className="rec-dot-static" aria-hidden="true" />Grabar</button>
+                <label className="file-button btn-secondary btn-lg">
+                  <Upload className="icon" size={18} aria-hidden="true" />
+                  Subir audio o video
+                  <input type="file" accept="audio/*,video/*" hidden onChange={(e) => onFile(e.target.files?.[0])} />
+                </label>
+              </div>
+            </form>
           )}
-          {captureSystem && (
-            <p className="hint">Chrome te pedirá qué compartir: elige la ventana de la reunión o la pantalla completa y activa <b>"Compartir audio"</b>.</p>
-          )}
-          <p className="hint">⚠️ Avisa a los participantes antes de grabar. No grabes datos sensibles.</p>
-          <div className="row">
-            <button type="submit">● Grabar</button>
-            <label className="file-button">
-              Subir audio o video
-              <input type="file" accept="audio/*,video/*" hidden onChange={(e) => onFile(e.target.files?.[0])} />
-            </label>
-          </div>
-        </form>
-      )}
 
-      {phase === 'recording' && (
-        <div>
-          <h3><span className="rec-dot" /> Grabando · {mm}:{ss}</h3>
-          <div className="level"><span>Yo</span><meter max={1} value={levels.mic} /></div>
-          {recordingSystem && (
-            <div className="level"><span>Ellos</span><meter max={1} value={levels.sys} /></div>
+          {phase === 'recording' && (
+            <div className="rec-live">
+              <div className="rec-top">
+                <span className="rec-badge"><span className="rec-dot" aria-hidden="true" />Grabando</span>
+                <span className="rec-timer num" role="timer">{formatClock(elapsed)}</span>
+              </div>
+              <div
+                className="rec-progress"
+                role="progressbar"
+                aria-label="Tiempo usado del máximo de grabación"
+                aria-valuemin={0}
+                aria-valuemax={MAX_MINUTES * 60}
+                aria-valuenow={elapsed}
+              >
+                <span style={{ transform: `scaleX(${Math.min(1, elapsed / (MAX_MINUTES * 60))})` }} />
+              </div>
+              <div className="meters">
+                <LevelMeter label="Yo" icon={Mic} level={shown(levels.mic)} />
+                {recordingSystem && <LevelMeter label="Ellos" icon={Users} level={shown(levels.sys)} />}
+              </div>
+              <p className="hint num">{uploaded} tramos con voz subidos · máximo {MAX_MINUTES} minutos</p>
+              {notice && (
+                <p className="callout is-warn" role="status">
+                  <Info className="icon" size={16} aria-hidden="true" />
+                  <span>{notice}</span>
+                </p>
+              )}
+              <button className="btn-stop btn-lg" onClick={stop}>
+                <Square className="icon" size={16} fill="currentColor" aria-hidden="true" />
+                Terminar y generar minuta
+              </button>
+            </div>
           )}
-          <p className="hint">{uploaded} tramos con voz subidos · máximo {MAX_MINUTES} minutos</p>
-          {notice && <p className="hint">{notice}</p>}
-          <button onClick={stop}>■ Terminar y generar minuta</button>
-        </div>
-      )}
 
-      {phase === 'uploading' && <p>Subiendo audio… ({uploaded} tramos)</p>}
-      {phase === 'processing' && <p>Iniciando la transcripción…</p>}
-      {error && <p className="error">{error}</p>}
+          {(phase === 'uploading' || phase === 'processing') && (
+            <div className="rec-wait" role="status">
+              <LoaderCircle className="icon spin" size={22} aria-hidden="true" />
+              <div>
+                <strong>{phase === 'uploading' ? 'Subiendo audio…' : 'Iniciando la transcripción…'}</strong>
+                <p className="hint num">{phase === 'uploading' ? `${uploaded} tramos subidos` : 'Un momento, te llevamos a la minuta.'}</p>
+              </div>
+              <span className="indeterminate" aria-hidden="true" />
+            </div>
+          )}
+        </motion.div>
+      </AnimatePresence>
+      {error && (
+        <p className="callout is-danger" role="alert">
+          <TriangleAlert className="icon" size={16} aria-hidden="true" />
+          <span>{error}</span>
+        </p>
+      )}
+    </div>
+  )
+}
+
+function LevelMeter({ label, icon: Icon, level }: { label: string; icon: LucideIcon; level: number }) {
+  return (
+    <div className="meter-row">
+      <span className="meter-label"><Icon className="icon" size={15} aria-hidden="true" />{label}</span>
+      <div
+        className="meter"
+        role="meter"
+        aria-label={`Nivel de ${label}`}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.round(level * 100)}
+        style={{ '--level': level } as React.CSSProperties}
+      >
+        <span className="meter-off" />
+      </div>
     </div>
   )
 }

@@ -1,6 +1,12 @@
-import { useState } from 'react'
-import { Authenticator, useAuthenticator } from '@aws-amplify/ui-react'
-import { signIn } from 'aws-amplify/auth'
+import { useEffect, useRef, useState } from 'react'
+import { useAuthenticator } from '@aws-amplify/ui-react'
+import { Bot, FolderKanban, LayoutGrid, LogOut, User } from 'lucide-react'
+import { AnimatePresence, motion } from 'motion/react'
+import { viewVariants } from './lib/motion'
+import { initialOf } from './lib/format'
+import { AppNav, type NavItem } from './components/AppNav'
+import { LoginScreen } from './components/LoginScreen'
+import { BrandMark } from './components/ui/BrandMark'
 import { ProjectsView } from './components/ProjectsView'
 import { BoardView } from './components/BoardView'
 import { ProjectView } from './components/ProjectView'
@@ -14,79 +20,66 @@ type Route =
   | { name: 'project'; projectId: string }
   | { name: 'meeting'; projectId: string; meetingId: string }
 
-// Shared demo account so judges can try the app without signing up. Set at build time, never committed.
-const DEMO_EMAIL = import.meta.env.VITE_DEMO_EMAIL as string | undefined
-const DEMO_PASSWORD = import.meta.env.VITE_DEMO_PASSWORD as string | undefined
-
-function DemoLogin() {
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-
-  async function enter() {
-    setLoading(true)
-    setError(null)
-    try {
-      await signIn({ username: DEMO_EMAIL!, password: DEMO_PASSWORD! })
-    } catch {
-      setError('No pudimos entrar con la cuenta demo. Intenta de nuevo o crea tu cuenta.')
-      setLoading(false)
-    }
-  }
-
-  return (
-    <div className="demo-login">
-      <button onClick={enter} disabled={loading}>{loading ? 'Entrando…' : 'Entrar con la cuenta demo'}</button>
-      <p className="hint">Cuenta compartida con datos de prueba. Para tus propias reuniones, crea tu cuenta abajo.</p>
-      {error && <p className="error">{error}</p>}
-    </div>
-  )
-}
-
 export default function App() {
   const { authStatus, user, signOut } = useAuthenticator((ctx) => [ctx.authStatus, ctx.user])
   const [route, setRoute] = useState<Route>({ name: 'board' })
+  const mainRef = useRef<HTMLElement>(null)
 
-  if (authStatus !== 'authenticated') {
-    return (
-      <main className="auth">
-        <h1 className="brand">Minuta Facilito</h1>
-        <p className="tagline">Tus reuniones se convierten en tareas que tú y tus agentes de IA pueden seguir.</p>
-        {DEMO_EMAIL && DEMO_PASSWORD && <DemoLogin />}
-        <Authenticator />
-      </main>
-    )
-  }
+  const viewKey = [route.name, 'projectId' in route && route.projectId, 'meetingId' in route && route.meetingId].filter(Boolean).join(':')
+
+  // Each screen starts at the top, and keyboard focus follows the navigation.
+  const firstRender = useRef(true)
+  useEffect(() => {
+    window.scrollTo({ top: 0 })
+    if (firstRender.current) {
+      firstRender.current = false
+      return
+    }
+    mainRef.current?.focus({ preventScroll: true })
+  }, [viewKey])
+
+  if (authStatus !== 'authenticated') return <LoginScreen />
 
   const inProjects = route.name === 'projects' || route.name === 'project' || route.name === 'meeting'
+  const loginId = user?.signInDetails?.loginId
+
+  const navItems: NavItem[] = [
+    { key: 'board', label: 'Mi tablero', icon: LayoutGrid, active: route.name === 'board', go: () => setRoute({ name: 'board' }) },
+    { key: 'projects', label: 'Proyectos', icon: FolderKanban, active: inProjects, go: () => setRoute({ name: 'projects' }) },
+    { key: 'agents', label: 'Agentes', icon: Bot, active: route.name === 'agents', go: () => setRoute({ name: 'agents' }) },
+  ]
 
   return (
     <div className="shell">
       <header className="topbar">
-        <span className="brand">Minuta Facilito</span>
-        <nav>
-          <button className={route.name === 'board' ? 'active' : ''} onClick={() => setRoute({ name: 'board' })}>Mi tablero</button>
-          <button className={inProjects ? 'active' : ''} onClick={() => setRoute({ name: 'projects' })}>Proyectos</button>
-          <button className={route.name === 'agents' ? 'active' : ''} onClick={() => setRoute({ name: 'agents' })}>Agentes</button>
-        </nav>
+        <span className="brand"><BrandMark size={28} />Minuta Facilito</span>
+        <AppNav items={navItems} />
         <span className="user">
-          {user?.signInDetails?.loginId}
-          <button className="link" onClick={signOut}>Salir</button>
+          <span className="avatar" aria-hidden="true">{loginId ? initialOf(loginId) : <User className="icon" size={16} />}</span>
+          <span className="user-email">{loginId}</span>
+          <button className="icon-btn" onClick={signOut} aria-label="Salir" title="Salir">
+            <LogOut className="icon" size={18} aria-hidden="true" />
+          </button>
         </span>
       </header>
-      <main className="content">
-        {route.name === 'board' && <BoardView />}
-        {route.name === 'agents' && <AgentsView />}
-        {route.name === 'projects' && <ProjectsView onOpen={(projectId) => setRoute({ name: 'project', projectId })} />}
-        {route.name === 'project' && (
-          <ProjectView
-            projectId={route.projectId}
-            onBack={() => setRoute({ name: 'projects' })}
-            onOpenMeeting={(meetingId) => setRoute({ name: 'meeting', projectId: route.projectId, meetingId })}
-          />
-        )}
-        {route.name === 'meeting' && (
-          <MeetingView meetingId={route.meetingId} onBack={() => setRoute({ name: 'project', projectId: route.projectId })} />
-        )}
+      <main className="content" ref={mainRef} tabIndex={-1}>
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.div key={viewKey} variants={viewVariants} initial="initial" animate="animate" exit="exit">
+            {route.name === 'board' && <BoardView onGoToProjects={() => setRoute({ name: 'projects' })} />}
+            {route.name === 'agents' && <AgentsView />}
+            {route.name === 'projects' && <ProjectsView onOpen={(projectId) => setRoute({ name: 'project', projectId })} />}
+            {route.name === 'project' && (
+              <ProjectView
+                projectId={route.projectId}
+                onBack={() => setRoute({ name: 'projects' })}
+                onOpenMeeting={(meetingId) => setRoute({ name: 'meeting', projectId: route.projectId, meetingId })}
+              />
+            )}
+            {route.name === 'meeting' && (
+              <MeetingView meetingId={route.meetingId} onBack={() => setRoute({ name: 'project', projectId: route.projectId })} />
+            )}
+          </motion.div>
+        </AnimatePresence>
       </main>
     </div>
   )

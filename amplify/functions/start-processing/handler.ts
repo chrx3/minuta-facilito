@@ -46,7 +46,12 @@ export const handler: AppSyncResolverHandler<Args, Result> = async (event) => {
     .map((o) => o.Key!)
     .filter((key) => /\/\d+-(mic|sys)\.wav$/.test(key))
     .map((key) => ({ bucket: AUDIO_BUCKET, key }));
-  if (chunks.length === 0) return { ok: false, error: 'No se encontró audio con voz para esta reunión' };
+  if (chunks.length === 0) {
+    // Nothing to transcribe will ever arrive: close the meeting instead of leaving it marked as recording.
+    const errorMessage = 'No se grabó audio con voz en esta reunión.';
+    await client.models.Meeting.update({ id: meetingId, status: 'ERROR', errorMessage });
+    return { ok: false, error: errorMessage };
+  }
   if (chunks.length > MAX_CHUNKS_PER_MEETING) return { ok: false, error: 'La reunión supera los 60 minutos permitidos' };
 
   await client.models.Meeting.update({ id: meetingId, status: 'PROCESSING' });

@@ -3,7 +3,8 @@ import { useAuthenticator } from '@aws-amplify/ui-react'
 import { Bot, FolderKanban, LayoutGrid, LogOut, Mic, Sparkles, User } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { viewVariants } from './lib/motion'
-import { LEAVE_RECORDING_PROMPT, recordingState } from './lib/audio'
+import { onRecordingFinished } from './lib/recording'
+import { RecordingBar } from './components/RecordingBar'
 import { initialOf } from './lib/format'
 import { AppNav, type NavItem } from './components/AppNav'
 import { LoginScreen } from './components/LoginScreen'
@@ -44,24 +45,14 @@ export default function App() {
   const { authStatus, user, signOut } = useAuthenticator((ctx) => [ctx.authStatus, ctx.user])
   const [route, setRouteState] = useState<Route>(() => routeFromHash(window.location.hash))
   const setRoute = (next: Route) => {
-    if (recordingState.active && !window.confirm(LEAVE_RECORDING_PROMPT)) return
     window.location.hash = hashOf(next)
   }
 
-  const routeRef = useRef(route)
-  useEffect(() => {
-    routeRef.current = route
-  }, [route])
+  // A finished recording opens its meeting, from whichever screen it was stopped.
+  useEffect(() => onRecordingFinished((projectId, meetingId) => setRoute({ name: 'meeting', projectId, meetingId })), [])
 
   useEffect(() => {
-    const onHashChange = () => {
-      // Back or forward while recording: stay unless the user accepts cutting the recording off.
-      if (recordingState.active && !window.confirm(LEAVE_RECORDING_PROMPT)) {
-        window.history.pushState(null, '', hashOf(routeRef.current))
-        return
-      }
-      setRouteState(routeFromHash(window.location.hash))
-    }
+    const onHashChange = () => setRouteState(routeFromHash(window.location.hash))
     window.addEventListener('hashchange', onHashChange)
     return () => window.removeEventListener('hashchange', onHashChange)
   }, [])
@@ -109,14 +100,16 @@ export default function App() {
           </button>
         </span>
       </header>
+      <RecordingBar
+        hiddenOn={route.name === 'record' ? 'record' : route.name === 'project' ? route.projectId : route.name === 'meeting' ? route.meetingId : null}
+        onOpen={(projectId, meetingId) => setRoute({ name: 'meeting', projectId, meetingId })}
+      />
       <main className="content" ref={mainRef} tabIndex={-1}>
         <AnimatePresence mode="wait" initial={false}>
           <motion.div key={viewKey} variants={viewVariants} initial="initial" animate="animate" exit="exit">
             {route.name === 'board' && <BoardView onGoToProjects={() => setRoute({ name: 'projects' })} />}
             {route.name === 'chat' && <ChatView />}
-            {route.name === 'record' && (
-              <RecordView onCreated={(projectId, meetingId) => setRoute({ name: 'meeting', projectId, meetingId })} />
-            )}
+            {route.name === 'record' && <RecordView />}
             {route.name === 'agents' && <AgentsView />}
             {route.name === 'projects' && <ProjectsView onOpen={(projectId) => setRoute({ name: 'project', projectId })} />}
             {route.name === 'project' && (

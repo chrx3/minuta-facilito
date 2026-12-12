@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { AudioLines, Bot, CalendarDays, ChevronLeft, CircleCheck, FileQuestion, FileText, FolderKanban, Gavel, LoaderCircle, Mic, Timer, TriangleAlert, X } from 'lucide-react'
+import { AudioLines, Bot, CalendarDays, ChevronLeft, CircleCheck, FileQuestion, FileText, FolderKanban, Gavel, LoaderCircle, Mic, Square, Timer, TriangleAlert, X } from 'lucide-react'
 import { motion } from 'motion/react'
 import { client, type Meeting, type Task } from '../lib/client'
 import { formatDateTime } from '../lib/format'
@@ -10,6 +10,8 @@ import { liveTurns, useLiveSegments } from './useLiveSegments'
 import { MeetingPlayerBar, MeetingTranscript } from './MeetingPlayer'
 import { useMeetingPlayer, type Transcript } from './useMeetingPlayer'
 import { ProposedTasks } from './ProposedTasks'
+import { processInterruptedMeeting, stopRecording, useRecording } from '../lib/recording'
+import { formatClock } from '../lib/format'
 import { EmptyState } from './ui/EmptyState'
 import { ErrorState } from './ui/ErrorState'
 import { Skeleton, SkeletonGroup } from './ui/Skeleton'
@@ -221,15 +223,7 @@ function MeetingDetail({ meeting, projectName, tasks, onBack, onOpenBoard }: {
           <span className="indeterminate" aria-hidden="true" />
         </div>
       )}
-      {meeting.status === 'RECORDING' && (
-        <div className="card processing" role="status">
-          <Mic className="icon" size={22} aria-hidden="true" />
-          <div>
-            <strong>Grabando en otro dispositivo</strong>
-            <p className="hint">La conversación aparece abajo a medida que se transcribe.</p>
-          </div>
-        </div>
-      )}
+      {meeting.status === 'RECORDING' && <RecordingStatus meetingId={meeting.id} />}
       {meeting.status === 'ERROR' && (
         <div className="card error meeting-error" role="alert">
           <TriangleAlert className="icon" size={20} aria-hidden="true" />
@@ -322,5 +316,59 @@ function MeetingDetail({ meeting, projectName, tasks, onBack, onOpenBoard }: {
         </aside>
       )}
     </section>
+  )
+}
+
+/** A meeting still marked as recording: live on this device, on another one, or cut off when its page was closed. */
+function RecordingStatus({ meetingId }: { meetingId: string }) {
+  const recording = useRecording()
+  const [state, setState] = useState<'idle' | 'working' | 'error'>('idle')
+  const [error, setError] = useState('')
+
+  if (recording.meetingId === meetingId) {
+    return (
+      <div className="card processing" role="status">
+        <span className="rec-dot" aria-hidden="true" />
+        <div>
+          <strong>Grabando en este dispositivo · <span className="num">{formatClock(recording.elapsed)}</span></strong>
+          <p className="hint">La conversación aparece abajo a medida que se transcribe.</p>
+        </div>
+        {recording.phase === 'recording' && (
+          <button type="button" className="btn-stop" onClick={() => void stopRecording()}>
+            <Square className="icon" size={13} fill="currentColor" aria-hidden="true" />
+            Terminar y generar minuta
+          </button>
+        )}
+      </div>
+    )
+  }
+
+  async function processNow() {
+    setState('working')
+    setError('')
+    try {
+      await processInterruptedMeeting(meetingId)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+      setState('error')
+    }
+  }
+
+  return (
+    <div className="card processing" role="status">
+      <Mic className="icon" size={22} aria-hidden="true" />
+      <div>
+        <strong>Grabando en otro dispositivo</strong>
+        <p className="hint">
+          La conversación aparece abajo a medida que se transcribe. Si la grabación se cortó (por ejemplo, se cerró la página),
+          genera la minuta con lo que alcanzó a subirse.
+        </p>
+        {error && <p className="callout is-danger" role="alert">{error}</p>}
+      </div>
+      <button type="button" className="btn-secondary" disabled={state === 'working'} onClick={() => void processNow()}>
+        {state === 'working' && <LoaderCircle className="icon spin" size={15} aria-hidden="true" />}
+        Generar la minuta con lo grabado
+      </button>
+    </div>
   )
 }

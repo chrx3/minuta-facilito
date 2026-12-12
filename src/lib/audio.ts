@@ -2,10 +2,6 @@ export const TARGET_RATE = 16000
 export const MAX_MINUTES = 60
 /** Mirrors MAX_MEETINGS_PER_DAY in amplify/functions/shared/models.ts, which the backend enforces. */
 export const MAX_MEETINGS_PER_DAY = 1000
-
-// Set while a meeting is being recorded, so leaving the screen can ask before cutting the recording off.
-export const recordingState = { active: false }
-export const LEAVE_RECORDING_PROMPT = 'Estás grabando una reunión. Si sales de esta pantalla, la grabación se corta. ¿Salir igual?'
 const SILENCE_RMS = 0.004
 
 // Each track is cut at pauses in speech, and consecutive utterances of the same track are joined

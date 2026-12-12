@@ -52,7 +52,7 @@ export function ProjectView({ projectId, onOpenMeeting, onBack }: {
 
       <div className="project-layout">
         <div className="project-recorder">
-          <RecorderPanel projectId={projectId} onCreated={onOpenMeeting} />
+          <RecorderPanel projectId={projectId} />
         </div>
 
         <div className="project-meetings">

@@ -1,35 +1,25 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { fetchAuthSession } from 'aws-amplify/auth'
-import { uploadData } from 'aws-amplify/storage'
+import { useEffect, useState, type FormEvent } from 'react'
 import { AudioLines, Info, LoaderCircle, Mic, Monitor, Smartphone, Square, TriangleAlert, Upload, Users, type LucideIcon } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
-import { client } from '../lib/client'
 import { formatClock } from '../lib/format'
 import { EASE_OUT } from '../lib/motion'
 import {
-  MAX_MEETINGS_PER_DAY,
   MAX_MINUTES,
-  MeetingRecorder,
-  chunkPath,
-  fileToChunks,
   isMobileRecorder,
   listAudioInputs,
   supportsSystemAudio,
   type AudioInput,
-  type Chunk,
   type SystemSource,
-  type Track,
-  recordingState,
 } from '../lib/audio'
+import { startRecording, stopRecording, uploadRecordingFile, useRecording } from '../lib/recording'
 import { LiveTranscript } from './LiveTranscript'
-import { liveTurns, useLiveSegments, type SentBlock } from './useLiveSegments'
-
-type Phase = 'idle' | 'recording' | 'uploading' | 'processing'
+import { liveTurns, useLiveSegments } from './useLiveSegments'
 
 const SCAN = 'scan'
 const DISPLAY = 'display'
 
-export function RecorderPanel({ projectId, onCreated }: { projectId: string; onCreated: (meetingId: string) => void }) {
+/** The form to start a meeting and, while it records, its live view. The recording itself lives in lib/recording. */
+export function RecorderPanel({ projectId }: { projectId: string }) {
   // Phones record everyone in the room with their own microphone: no tab, no virtual device.
   const [mobile] = useState(isMobileRecorder)
   const [title, setTitle] = useState('')
@@ -37,98 +27,14 @@ export function RecorderPanel({ projectId, onCreated }: { projectId: string; onC
   // 'display' (shared tab/screen) or the deviceId of an audio input carrying the meeting's sound.
   const [othersSource, setOthersSource] = useState(supportsSystemAudio() ? DISPLAY : '')
   const [inputs, setInputs] = useState<AudioInput[]>([])
-  const [phase, setPhase] = useState<Phase>('idle')
-  const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
-  const [elapsed, setElapsed] = useState(0)
-  const [levels, setLevels] = useState<Record<Track, number>>({ mic: 0, sys: 0 })
-  const [uploaded, setUploaded] = useState(0)
-  const [recordingSystem, setRecordingSystem] = useState(false)
-  const [liveMeetingId, setLiveMeetingId] = useState<string | null>(null)
-  const [sent, setSent] = useState<SentBlock[]>([])
-  const [pausedNotice, setPausedNotice] = useState('')
-  const segments = useLiveSegments(liveMeetingId)
-
-  const recorder = useRef<MeetingRecorder | null>(null)
-  const session = useRef<{ meetingId: string; identityId: string; uploads: Promise<unknown>[] } | null>(null)
-
-  useEffect(() => {
-    if (phase !== 'recording') return
-    const timer = setInterval(() => setElapsed((s) => s + 1), 1000)
-    return () => clearInterval(timer)
-  }, [phase])
-
-  const stopRef = useRef<() => Promise<void>>(async () => {})
-  useEffect(() => {
-    stopRef.current = stop
-  })
-  useEffect(() => {
-    if (phase === 'recording' && elapsed >= MAX_MINUTES * 60) void stopRef.current()
-  }, [elapsed, phase])
-
-  useEffect(() => () => void recorder.current?.stop(), [])
-
-  useEffect(() => {
-    if (phase !== 'recording') return
-    recordingState.active = true
-    const onBeforeUnload = (event: BeforeUnloadEvent) => event.preventDefault()
-    window.addEventListener('beforeunload', onBeforeUnload)
-    return () => {
-      recordingState.active = false
-      window.removeEventListener('beforeunload', onBeforeUnload)
-    }
-  }, [phase])
-
-  const elapsedRef = useRef(0)
-  useEffect(() => {
-    elapsedRef.current = elapsed
-  }, [elapsed])
-
-  // Keeps the screen on while recording (a locked phone may stop the microphone). The lock is dropped
-  // whenever the page is hidden, so it is requested again on return. Without support, nothing happens.
-  useEffect(() => {
-    if (phase !== 'recording' || !('wakeLock' in navigator)) return
-    let lock: WakeLockSentinel | null = null
-    let active = true
-    async function acquire() {
-      if (document.visibilityState !== 'visible' || (lock && !lock.released)) return
-      try {
-        lock = await navigator.wakeLock.request('screen')
-        if (!active) void lock.release()
-      } catch {
-        // Denied (battery saver, iframe policy…): recording goes on without it.
-      }
-    }
-    void acquire()
-    document.addEventListener('visibilitychange', acquire)
-    return () => {
-      active = false
-      document.removeEventListener('visibilitychange', acquire)
-      void lock?.release().catch(() => {})
-    }
-  }, [phase])
-
-  // Back on the page: resume audio the browser may have suspended. The recorder reports any gap it left.
-  const wasHidden = useRef(false)
-  useEffect(() => {
-    if (phase !== 'recording') return
-    function onVisibility() {
-      if (document.visibilityState === 'hidden') wasHidden.current = true
-      else void recorder.current?.resume()
-    }
-    document.addEventListener('visibilitychange', onVisibility)
-    return () => document.removeEventListener('visibilitychange', onVisibility)
-  }, [phase])
-
-  function onGap(gapMs: number) {
-    const seconds = Math.max(1, Math.round(gapMs / 1000))
-    setPausedNotice(
-      wasHidden.current
-        ? `La grabación se pausó mientras estuviste fuera de la página (unos ${seconds} s). Lo que se dijo en ese momento no quedó grabado.`
-        : `La grabación se interrumpió unos ${seconds} s. Lo que se dijo en ese momento no quedó grabado.`,
-    )
-    wasHidden.current = false
-  }
+  const [formError, setFormError] = useState('')
+  const recording = useRecording()
+  // Another project's meeting is recording: this panel shows the form, but it cannot start a second one.
+  const busyElsewhere = recording.phase !== 'idle' && recording.projectId !== projectId
+  const phase = busyElsewhere ? 'idle' : recording.phase
+  const { elapsed, levels, uploaded, recordingSystem, notice, pausedNotice, sent } = recording
+  const error = formError || (busyElsewhere ? '' : recording.error)
+  const segments = useLiveSegments(phase === 'recording' ? recording.meetingId : null)
 
   function applyInputs(found: AudioInput[]) {
     setInputs(found)
@@ -139,7 +45,7 @@ export function RecorderPanel({ projectId, onCreated }: { projectId: string; onC
   }
 
   function onInputsDenied() {
-    setError('Necesito permiso para el micrófono para ver tus dispositivos de audio.')
+    setFormError('Necesito permiso para el micrófono para ver tus dispositivos de audio.')
   }
 
   // Outside Chrome/Edge a device is the only way to record the others, so ask for the names right away.
@@ -151,137 +57,25 @@ export function RecorderPanel({ projectId, onCreated }: { projectId: string; onC
     return () => navigator.mediaDevices.removeEventListener('devicechange', refresh)
   }, [captureSystem, phase])
 
-  // The backend enforces the daily quota when processing; checking first avoids recording audio that cannot be processed.
-  async function assertQuotaLeft() {
-    const today = new Date().toISOString().slice(0, 10)
-    let processed = 0
-    let nextToken: string | null | undefined
-    do {
-      const page = await client.models.Meeting.list({
-        filter: { createdAt: { beginsWith: today }, status: { ne: 'RECORDING' } },
-        selectionSet: ['id'],
-        nextToken,
-      })
-      processed += page.data.length
-      nextToken = page.nextToken
-    } while (nextToken && processed < MAX_MEETINGS_PER_DAY)
-    if (processed >= MAX_MEETINGS_PER_DAY) {
-      throw new Error(`Ya procesaste ${MAX_MEETINGS_PER_DAY} reuniones hoy, el máximo diario. El contador se reinicia a las 00:00 UTC.`)
-    }
-  }
-
-  async function createMeeting(meetingTitle: string) {
-    const { identityId } = await fetchAuthSession()
-    if (!identityId) throw new Error('No se pudo obtener tu identidad. Vuelve a iniciar sesión.')
-    const { data: meeting, errors } = await client.models.Meeting.create({
-      projectId,
-      title: meetingTitle,
-      status: 'RECORDING',
-      startedAt: new Date().toISOString(),
-    })
-    if (!meeting) throw new Error(errors?.[0]?.message ?? 'No se pudo crear la reunión')
-    session.current = { meetingId: meeting.id, identityId, uploads: [] }
-    setLiveMeetingId(meeting.id)
-    return meeting.id
-  }
-
-  function upload(chunk: Chunk) {
-    const s = session.current!
-    const task = uploadData({
-      path: chunkPath(s.identityId, s.meetingId, chunk),
-      data: chunk.wav,
-      options: { contentType: 'audio/wav' },
-    }).result.then(() => {
-      setUploaded((n) => n + 1)
-      setSent((list) => [...list, { startMs: chunk.startMs, track: chunk.track, sentAt: elapsedRef.current }])
-    })
-    s.uploads.push(task)
-  }
-
-  async function finish(durationSec: number) {
-    const s = session.current!
-    setPhase('uploading')
-    await Promise.all(s.uploads)
-    setPhase('processing')
-    await client.models.Meeting.update({ id: s.meetingId, durationSec })
-    const { data, errors } = await client.mutations.processMeeting({ meetingId: s.meetingId, identityId: s.identityId })
-    if (!data?.ok) throw new Error(data?.error ?? errors?.[0]?.message ?? 'No se pudo iniciar el procesamiento')
-    onCreated(s.meetingId)
-    reset()
-  }
-
-  function reset() {
-    setPhase('idle')
-    setTitle('')
-    setElapsed(0)
-    setUploaded(0)
-    setLevels({ mic: 0, sys: 0 })
-    setNotice('')
-    setRecordingSystem(false)
-    setLiveMeetingId(null)
-    setSent([])
-    setPausedNotice('')
-    wasHidden.current = false
-    recorder.current = null
-    session.current = null
-  }
-
   async function start(e: FormEvent) {
     e.preventDefault()
-    setError('')
-    try {
-      await assertQuotaLeft()
-      const rec = new MeetingRecorder({
-        onChunk: upload,
-        onLevel: (track, level) => setLevels((l) => ({ ...l, [track]: level })),
-        onSystemAudioLost: () => {
-          setRecordingSystem(false)
-          setNotice('Se perdió el audio de los demás. Sigo grabando solo tu micrófono.')
-        },
-        onGap,
-      })
-      let source: SystemSource = null
-      if (captureSystem) {
-        if (!othersSource) throw new Error('Elige de dónde viene el audio de los demás, o desactiva "Grabar también a los demás".')
-        source = othersSource === DISPLAY ? { kind: 'display' } : { kind: 'device', deviceId: othersSource }
+    setFormError('')
+    let source: SystemSource = null
+    if (captureSystem) {
+      if (!othersSource) {
+        setFormError('Elige de dónde viene el audio de los demás, o desactiva "Grabar también a los demás".')
+        return
       }
-      await rec.start(source)
-      recorder.current = rec
-      setRecordingSystem(source !== null)
-      await createMeeting(title.trim() || `Reunión ${new Date().toLocaleString('es')}`)
-      setPhase('recording')
-    } catch (err) {
-      await recorder.current?.stop()
-      recorder.current = null
-      setError(err instanceof Error ? err.message : String(err))
+      source = othersSource === DISPLAY ? { kind: 'display' } : { kind: 'device', deviceId: othersSource }
     }
+    await startRecording(projectId, title.trim() || `Reunión ${new Date().toLocaleString('es')}`, source)
+    setTitle('')
   }
 
-  async function stop() {
-    try {
-      await recorder.current?.stop()
-      await finish(elapsed)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
-      setPhase('idle')
-    }
-  }
-
-  async function onFile(file: File | undefined) {
+  function onFile(file: File | undefined) {
     if (!file) return
-    setError('')
-    try {
-      await assertQuotaLeft()
-      setPhase('uploading')
-      const { chunks, durationSec } = await fileToChunks(file)
-      if (chunks.length === 0) throw new Error('No se detectó voz en el archivo.')
-      await createMeeting(title.trim() || file.name.replace(/\.[^.]+$/, ''))
-      chunks.forEach(upload)
-      await finish(durationSec)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
-      setPhase('idle')
-    }
+    setFormError('')
+    void uploadRecordingFile(projectId, title.trim(), file)
   }
 
   // The raw peak is small for normal speech; a square root curve makes the bar read like a level meter.
@@ -381,12 +175,18 @@ export function RecorderPanel({ projectId, onCreated }: { projectId: string; onC
                 <TriangleAlert className="icon" size={16} aria-hidden="true" />
                 <span>Avisa a los participantes antes de grabar. No grabes datos sensibles.</span>
               </p>
+              {busyElsewhere && (
+                <p className="callout is-info">
+                  <Mic className="icon" size={16} aria-hidden="true" />
+                  <span>Ya estás grabando «{recording.title}» en otro proyecto. Termínala para empezar otra.</span>
+                </p>
+              )}
               <div className="row rec-actions">
-                <button type="submit" className="btn-lg btn-rec"><span className="rec-dot-static" aria-hidden="true" />Grabar</button>
+                <button type="submit" className="btn-lg btn-rec" disabled={busyElsewhere}><span className="rec-dot-static" aria-hidden="true" />Grabar</button>
                 <label className="file-button btn-secondary btn-lg">
                   <Upload className="icon" size={18} aria-hidden="true" />
                   Subir audio o video
-                  <input type="file" accept="audio/*,video/*" hidden onChange={(e) => onFile(e.target.files?.[0])} />
+                  <input type="file" accept="audio/*,video/*" hidden disabled={busyElsewhere} onChange={(e) => onFile(e.target.files?.[0])} />
                 </label>
               </div>
             </form>
@@ -432,7 +232,7 @@ export function RecorderPanel({ projectId, onCreated }: { projectId: string; onC
                   empty="Los turnos aparecen aquí unos segundos después de cada pausa."
                 />
               </section>
-              <button className="btn-stop btn-lg" onClick={stop}>
+              <button className="btn-stop btn-lg" onClick={() => void stopRecording()}>
                 <Square className="icon" size={16} fill="currentColor" aria-hidden="true" />
                 Terminar y generar minuta
               </button>

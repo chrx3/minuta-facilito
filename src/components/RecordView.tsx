@@ -7,7 +7,7 @@ import { ErrorState } from './ui/ErrorState'
 const NEW_PROJECT = '__new__'
 
 /** Shortcut to record a meeting from anywhere: pick (or create) the project, then record. */
-export function RecordView({ onCreated }: { onCreated: (projectId: string, meetingId: string) => void }) {
+export function RecordView() {
   const [projects, setProjects] = useState<Project[] | null>(null)
   const [loadError, setLoadError] = useState(false)
   const [projectId, setProjectId] = useState('')
@@ -74,7 +74,7 @@ export function RecordView({ onCreated }: { onCreated: (projectId: string, meeti
       </div>
 
       {projectId && projectId !== NEW_PROJECT && (
-        <RecorderPanel key={projectId} projectId={projectId} onCreated={(meetingId) => onCreated(projectId, meetingId)} />
+        <RecorderPanel key={projectId} projectId={projectId} />
       )}
     </section>
   )

@@ -120,3 +120,6 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
 .new-token { border-top: 1px solid var(--border); padding-top: 8px; }
 .token-row strong { flex: 1; }
 .task.agent-touched { border-color: #b9e2da; }
+
+.demo-login { margin-bottom: 20px; padding: 16px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.demo-login button { width: 100%; }

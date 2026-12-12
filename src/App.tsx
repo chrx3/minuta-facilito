@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Authenticator, useAuthenticator } from '@aws-amplify/ui-react'
+import { signIn } from 'aws-amplify/auth'
 import { ProjectsView } from './components/ProjectsView'
 import { BoardView } from './components/BoardView'
 import { ProjectView } from './components/ProjectView'
@@ -13,6 +14,34 @@ type Route =
   | { name: 'project'; projectId: string }
   | { name: 'meeting'; projectId: string; meetingId: string }
 
+// Shared demo account so judges can try the app without signing up. Set at build time, never committed.
+const DEMO_EMAIL = import.meta.env.VITE_DEMO_EMAIL as string | undefined
+const DEMO_PASSWORD = import.meta.env.VITE_DEMO_PASSWORD as string | undefined
+
+function DemoLogin() {
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  async function enter() {
+    setLoading(true)
+    setError(null)
+    try {
+      await signIn({ username: DEMO_EMAIL!, password: DEMO_PASSWORD! })
+    } catch {
+      setError('No pudimos entrar con la cuenta demo. Intenta de nuevo o crea tu cuenta.')
+      setLoading(false)
+    }
+  }
+
+  return (
+    <div className="demo-login">
+      <button onClick={enter} disabled={loading}>{loading ? 'Entrando…' : 'Entrar con la cuenta demo'}</button>
+      <p className="hint">Cuenta compartida con datos de prueba. Para tus propias reuniones, crea tu cuenta abajo.</p>
+      {error && <p className="error">{error}</p>}
+    </div>
+  )
+}
+
 export default function App() {
   const { authStatus, user, signOut } = useAuthenticator((ctx) => [ctx.authStatus, ctx.user])
   const [route, setRoute] = useState<Route>({ name: 'board' })
@@ -22,6 +51,7 @@ export default function App() {
       <main className="auth">
         <h1 className="brand">Minuta Facilito</h1>
         <p className="tagline">Tus reuniones se convierten en tareas que tú y tus agentes de IA pueden seguir.</p>
+        {DEMO_EMAIL && DEMO_PASSWORD && <DemoLogin />}
         <Authenticator />
       </main>
     )

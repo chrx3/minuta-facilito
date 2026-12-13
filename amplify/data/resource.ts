@@ -139,7 +139,8 @@ const schema = a.schema({
     .authorization((allow) => [allow.authenticated()]),
 
   // One audio block of a meeting, transcribed by liveTranscribe as soon as it reaches S3 (id: {meetingId}_{startMs}_{track}).
-  // The final pipeline reuses the text instead of calling Voxtral again. Written only by functions; the owner reads it live.
+  // The final pipeline reuses the text instead of calling Voxtral again. Written only by functions; the owner reads it live
+  // and deletes it with the meeting.
   TranscriptSegment: a
     .model({
       meetingId: a.id().required(),
@@ -152,7 +153,7 @@ const schema = a.schema({
       owner: a.string(),
     })
     .secondaryIndexes((index) => [index('meetingId').sortKeys(['startMs'])])
-    .authorization((allow) => [allow.owner().to(['read'])]),
+    .authorization((allow) => [allow.owner().to(['read', 'delete'])]),
 
   // Reads a finished minuta aloud with Amazon Polly; returns the MP3 as base64.
   speakMeeting: a

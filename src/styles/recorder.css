@@ -149,7 +149,7 @@
 /* Touch screens: controls a thumb can hit, and text fields at 16px (iOS zooms the page into smaller ones) */
 @media (pointer: coarse) {
   .recording-bar-actions button { min-height: 44px; padding: 8px 14px; }
-  .recorder input, .recorder select, .record-project input, .record-project select { min-height: 48px; font-size: 16px; }
+  .recorder input:not(.switch), .recorder select, .record-project input:not(.switch), .record-project select { min-height: 48px; font-size: 16px; }
   .callout-action > .btn-secondary { min-height: 44px; }
   .meeting > .back { min-height: 44px; }
   .processing > button { min-height: 44px; }

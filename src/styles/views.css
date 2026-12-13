@@ -64,9 +64,31 @@
 .project-recorder { min-width: 0; max-width: 720px; }
 .project-meetings { min-width: 0; max-width: 720px; }
 @media (min-width: 1024px) {
-  .project-layout { display: grid; grid-template-columns: 400px minmax(0, 1fr); gap: 24px; align-items: start; }
-  .project-meetings { max-width: none; }
+  /* The heading sits above the list only, so the recorder card lines up with the first meeting. */
+  .project-layout {
+    display: grid; grid-template-columns: 400px minmax(0, 1fr); column-gap: 24px; align-items: start;
+    grid-template-areas: ". head" "recorder meetings";
+  }
+  .project-recorder { grid-area: recorder; }
+  .project-meetings-head { grid-area: head; }
+  .project-meetings { grid-area: meetings; max-width: none; }
 }
+
+/* Meeting row with its delete button laid over the right edge of the card. */
+.meeting-row { position: relative; }
+.meeting-row .row-button { padding-right: 56px; }
+.meeting-delete { position: absolute; top: 50%; right: 10px; transform: translateY(-50%); }
+.meeting-delete:hover:not(:disabled) { color: var(--danger); }
+@media (hover: hover) {
+  .meeting-delete { opacity: 0; transition: opacity var(--dur-fast) var(--ease-out); }
+  .meeting-row:hover .meeting-delete, .meeting-delete:focus-visible, .meeting-delete[aria-expanded='true'] { opacity: 1; }
+}
+.meeting-confirm {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px; justify-content: flex-end;
+  margin-top: 6px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2);
+}
+.meeting-confirm .hint { flex: 1 1 240px; }
+@media (max-width: 560px) { .meeting-confirm .hint { flex-basis: 100%; } }
 
 /* ---------- Meeting ---------- */
 .meeting-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin-top: 8px; }

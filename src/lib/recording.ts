@@ -137,6 +137,11 @@ export function dismissInterrupted() {
   if (state.interrupted) set({ interrupted: null })
 }
 
+/** Forgets the reminder only when it points at this meeting (for example, after deleting it). */
+export function dismissInterruptedMeeting(meetingId: string) {
+  if (state.interrupted?.meetingId === meetingId) dismissInterrupted()
+}
+
 /** The user asks for the microphone again after the system stopped it: their tap lets the browser reopen it. */
 export function reactivateMicrophone() {
   void recorder?.reactivate()
@@ -396,5 +401,5 @@ export async function processInterruptedMeeting(meetingId: string) {
   if (!identityId) throw new Error('No se pudo obtener tu identidad. Vuelve a iniciar sesión.')
   const { data, errors } = await client.mutations.processMeeting({ meetingId, identityId, timeZone: userTimeZone() })
   if (!data?.ok) throw new Error(data?.error ?? errors?.[0]?.message ?? 'No se pudo iniciar el procesamiento')
-  if (state.interrupted?.meetingId === meetingId) dismissInterrupted()
+  dismissInterruptedMeeting(meetingId)
 }

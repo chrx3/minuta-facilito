@@ -73,6 +73,8 @@ backend.chatAgent.resources.lambda.addToRolePolicy(
 // --- In-app chat: chat-send answers AppSync at once and hands the agent turn to chat-agent ---
 backend.chatAgent.resources.lambda.grantInvoke(backend.chatSend.resources.lambda);
 backend.chatSend.addEnvironment('CHAT_AGENT_FUNCTION', backend.chatAgent.resources.lambda.functionName);
+// A turn that crashed half way is not run again: its tool calls (a task created, a note written) would repeat.
+backend.chatAgent.resources.lambda.configureAsyncInvoke({ retryAttempts: 0 });
 
 // --- S3 access to the audio chunks ---
 bucket.grantRead(transcribeFn, 'meetings/*');

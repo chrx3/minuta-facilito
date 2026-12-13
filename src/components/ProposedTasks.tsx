@@ -70,11 +70,14 @@ function ProposalRow({ task, checked, onCheck, onError }: {
     setSaving(true)
     onError(null)
     ownSaveAt.current = Date.now()
-    const { errors } = await client.models.Task.update({ id: task.id, [field]: value || null })
-    setSaving(false)
-    if (errors?.length) {
+    try {
+      const { errors } = await client.models.Task.update({ id: task.id, [field]: value || null })
+      if (errors?.length) throw new Error(errors[0].message)
+    } catch {
       setDraft((d) => ({ ...d, [field]: current }))
       onError(`No pudimos guardar «${task.title}». Inténtalo de nuevo.`)
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -176,16 +179,21 @@ export function ProposedTasks({ meetingTitle, tasks, onOpenBoard }: {
     const now = Date.now()
     const results = await Promise.all(
       selected.map(async (task, i) => {
-        // Joins the end of the Pendiente column, in the order shown here.
-        const { errors } = await client.models.Task.update({ id: task.id, status: 'TODO', sortOrder: now + i })
-        if (errors?.length) return false
-        await client.models.Activity.create({
-          taskId: task.id,
-          actorType: 'USER',
-          actorName: 'Tú',
-          action: `La agregó al tablero desde la reunión «${meetingTitle}»`,
-        })
-        return true
+        try {
+          // Joins the end of the Pendiente column, in the order shown here.
+          const { errors } = await client.models.Task.update({ id: task.id, status: 'TODO', sortOrder: now + i })
+          if (errors?.length) return false
+          // The task is on the board already: a history entry that fails to save must not report the move as failed.
+          await client.models.Activity.create({
+            taskId: task.id,
+            actorType: 'USER',
+            actorName: 'Tú',
+            action: `La agregó al tablero desde la reunión «${meetingTitle}»`,
+          }).catch(() => undefined)
+          return true
+        } catch {
+          return false
+        }
       }),
     )
     setBusy(null)

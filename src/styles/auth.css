@@ -127,7 +127,7 @@
 .hero-caption { margin-top: -12px; font-size: 0.8125rem; color: var(--muted); }
 
 @media (max-width: 940px) {
-  .auth-page { grid-template-columns: minmax(0, 1fr); align-items: start; gap: 28px; }
+  .auth-page { grid-template-columns: minmax(0, 1fr); align-items: start; align-content: start; gap: 28px; }
   .auth-hero { gap: 20px; }
   .auth-title { max-width: 26ch; }
 }

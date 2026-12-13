@@ -169,6 +169,13 @@
 
 .board-alert { justify-content: space-between; align-items: center; margin-bottom: 16px; }
 .board-alert .icon-btn { width: 28px; height: 28px; }
+.board-review > span { flex: 1; min-width: 0; }
+.board-review > .icon { margin-top: 0; }
+.board-review > button { flex: none; }
+@media (max-width: 560px) {
+  .board-review { flex-wrap: wrap; }
+  .board-review > button { flex: 1 1 100%; }
+}
 
 @keyframes fade-in { from { opacity: 0; } }
 

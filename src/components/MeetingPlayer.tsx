@@ -84,7 +84,7 @@ export function MeetingPlayerBar({ player }: { player: MeetingPlayerState }) {
 }
 
 /** The transcript turns, in their own column with their own scroll, synced with the player bar. */
-export function MeetingTranscript({ player }: { player: MeetingPlayerState }) {
+export function MeetingTranscript({ player, raw = false }: { player: MeetingPlayerState; raw?: boolean }) {
   const { turnsRef, turns, speakerName, hasAudio, activeTurn, seek } = player
 
   return (
@@ -95,6 +95,7 @@ export function MeetingTranscript({ player }: { player: MeetingPlayerState }) {
           <span><span className="speaker-chip is-me">Yo</span> tu micrófono</span>
           <span><span className="speaker-chip is-them">Ellos</span> los demás participantes</span>
         </p>
+        {raw && <p className="meta player-note">Reunión larga: la transcripción se muestra tal como se transcribió, sin separar a cada persona.</p>}
       </div>
 
       {turns.length > 0 ? (
@@ -141,7 +142,7 @@ export function MeetingPlayer(props: {
   return (
     <>
       <MeetingPlayerBar player={player} />
-      <MeetingTranscript player={player} />
+      <MeetingTranscript player={player} raw={props.transcript.raw} />
     </>
   )
 }

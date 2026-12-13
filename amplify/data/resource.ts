@@ -95,6 +95,7 @@ const schema = a.schema({
     .authorization((allow) => [allow.authenticated()]),
 
   // In-app assistant. Messages are written only by the chat functions; the owner reads them live.
+  // The owner cannot delete them: the daily limit counts today's messages, and deleting them would reset it.
   ChatMessage: a
     .model({
       conversationId: a.string().required(),
@@ -105,7 +106,7 @@ const schema = a.schema({
       steps: a.string().array(),
       owner: a.string(),
     })
-    .authorization((allow) => [allow.owner().to(['read', 'delete'])]),
+    .authorization((allow) => [allow.owner().to(['read'])]),
 
   sendChatMessage: a
     .mutation()
@@ -149,7 +150,8 @@ const schema = a.schema({
 
   processMeeting: a
     .mutation()
-    .arguments({ meetingId: a.id().required(), identityId: a.string().required() })
+    // timeZone: where the user is, so relative dates in the minuta ("mañana") count from their day, not from UTC's.
+    .arguments({ meetingId: a.id().required(), identityId: a.string().required(), timeZone: a.string() })
     .returns(a.customType({ ok: a.boolean().required(), error: a.string() }))
     .handler(a.handler.function(startProcessing))
     .authorization((allow) => [allow.authenticated()]),

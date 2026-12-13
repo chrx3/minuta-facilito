@@ -9,6 +9,11 @@ const SUGGESTIONS = [
   '¿Qué tiene asignado cada persona?',
 ]
 
+// Phones have no Shift+Enter, and the longer hint did not fit the box on a narrow screen.
+const PLACEHOLDER = window.matchMedia('(hover: hover) and (pointer: fine)').matches
+  ? 'Escribe o dicta tu pregunta… (Enter envía, Shift+Enter hace un salto de línea)'
+  : 'Escribe o dicta tu pregunta…'
+
 function currentConversation() {
   const saved = localStorage.getItem(CONVERSATION_KEY)
   if (saved) return saved
@@ -32,7 +37,7 @@ export function ChatView() {
         key={conversationId}
         conversationId={conversationId}
         suggestions={SUGGESTIONS}
-        placeholder="Escribe o dicta tu pregunta… (Enter envía, Shift+Enter hace un salto de línea)"
+        placeholder={PLACEHOLDER}
         header={({ hasMessages, waiting }) => (
           <div className="page-head">
             <div>

@@ -177,6 +177,11 @@ async function createMeeting(projectId: string, title: string) {
   early = []
 }
 
+// Relative dates in the minuta ("mañana") count from the user's day, not from UTC's.
+function userTimeZone() {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone
+}
+
 // Phones change networks mid-meeting (Wi-Fi to mobile data, a lift): a block that fails is tried again before giving up.
 const UPLOAD_RETRY_MS = [1500, 4000, 10_000]
 
@@ -212,7 +217,7 @@ async function finish(durationSec: number) {
   await Promise.all(s.uploads)
   set({ phase: 'processing' })
   await client.models.Meeting.update({ id: s.meetingId, durationSec })
-  const { data, errors } = await client.mutations.processMeeting({ meetingId: s.meetingId, identityId: s.identityId })
+  const { data, errors } = await client.mutations.processMeeting({ meetingId: s.meetingId, identityId: s.identityId, timeZone: userTimeZone() })
   if (!data?.ok) throw new Error(data?.error ?? errors?.[0]?.message ?? 'No se pudo iniciar el procesamiento')
   saveInterrupted(null)
   reset()
@@ -389,7 +394,7 @@ export async function uploadRecordingFile(projectId: string, title: string, file
 export async function processInterruptedMeeting(meetingId: string) {
   const { identityId } = await fetchAuthSession()
   if (!identityId) throw new Error('No se pudo obtener tu identidad. Vuelve a iniciar sesión.')
-  const { data, errors } = await client.mutations.processMeeting({ meetingId, identityId })
+  const { data, errors } = await client.mutations.processMeeting({ meetingId, identityId, timeZone: userTimeZone() })
   if (!data?.ok) throw new Error(data?.error ?? errors?.[0]?.message ?? 'No se pudo iniciar el procesamiento')
   if (state.interrupted?.meetingId === meetingId) dismissInterrupted()
 }

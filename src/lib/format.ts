@@ -43,6 +43,14 @@ export function formatClock(totalSeconds: number) {
   return `${mm}:${ss}`
 }
 
+// "45 s", "2 min", "2 min 5 s": a stretch of time said in passing.
+export function formatDuration(totalSeconds: number) {
+  const seconds = Math.max(1, totalSeconds)
+  if (seconds < 60) return `${seconds} s`
+  const rest = seconds % 60
+  return rest ? `${Math.floor(seconds / 60)} min ${rest} s` : `${seconds / 60} min`
+}
+
 export function formatDateTime(iso: string) {
   return new Date(iso).toLocaleString('es', { dateStyle: 'medium', timeStyle: 'short' })
 }

@@ -354,14 +354,18 @@ function RecordingStatus({ meetingId }: { meetingId: string }) {
     }
   }
 
+  // Recorded on this device, but the recorder is gone: the system closed the page mid-recording.
+  const cutOff = recording.interrupted?.meetingId === meetingId
+
   return (
     <div className="card processing" role="status">
       <Mic className="icon" size={22} aria-hidden="true" />
       <div>
-        <strong>Grabando en otro dispositivo</strong>
+        <strong>{cutOff ? 'La grabación se cortó antes de terminar' : 'Grabando en otro dispositivo'}</strong>
         <p className="hint">
-          La conversación aparece abajo a medida que se transcribe. Si la grabación se cortó (por ejemplo, se cerró la página),
-          genera la minuta con lo que alcanzó a subirse.
+          {cutOff
+            ? 'El sistema cerró la página mientras grababas. Genera la minuta con lo que alcanzó a subirse.'
+            : 'La conversación aparece abajo a medida que se transcribe. Si la grabación se cortó (por ejemplo, se cerró la página), genera la minuta con lo que alcanzó a subirse.'}
         </p>
         {error && <p className="callout is-danger" role="alert">{error}</p>}
       </div>

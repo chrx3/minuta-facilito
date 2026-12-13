@@ -1,22 +1,33 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { AudioLines, Info, LoaderCircle, Mic, Monitor, Smartphone, Square, TriangleAlert, Upload, Users, type LucideIcon } from 'lucide-react'
+import { AudioLines, CircleCheck, Info, LoaderCircle, Mic, MicOff, Monitor, Smartphone, Square, TriangleAlert, Upload, Users, X, type LucideIcon } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { formatClock } from '../lib/format'
 import { EASE_OUT } from '../lib/motion'
 import {
   MAX_MINUTES,
+  backgroundCapture,
   isMobileRecorder,
   listAudioInputs,
   supportsSystemAudio,
   type AudioInput,
   type SystemSource,
 } from '../lib/audio'
-import { startRecording, stopRecording, uploadRecordingFile, useRecording } from '../lib/recording'
+import { dismissInterrupted, reactivateMicrophone, startRecording, stopRecording, uploadRecordingFile, useRecording } from '../lib/recording'
 import { LiveTranscript } from './LiveTranscript'
 import { liveTurns, useLiveSegments } from './useLiveSegments'
 
 const SCAN = 'scan'
 const DISPLAY = 'display'
+
+// What to expect if the phone leaves this page while recording; iOS stops the microphone of installed web apps.
+const MOBILE_ADVICE = {
+  continues:
+    'Ideal para reuniones presenciales: el teléfono capta a todos. Si cambias de app, la grabación sigue y la transcripción se pone al día cuando vuelves.',
+  unreliable:
+    'Ideal para reuniones presenciales: el teléfono capta a todos. Deja esta pantalla abierta mientras grabas (la mantenemos encendida): si sales, el sistema puede pausar el micrófono.',
+  stops:
+    'Ideal para reuniones presenciales: el teléfono capta a todos. Deja esta pantalla abierta mientras grabas (la mantenemos encendida): en iPhone y iPad el micrófono se pausa si cambias de app o bloqueas la pantalla, y se retoma al volver.',
+}
 
 /** The form to start a meeting and, while it records, its live view. The recording itself lives in lib/recording. */
 export function RecorderPanel({ projectId }: { projectId: string }) {
@@ -32,7 +43,7 @@ export function RecorderPanel({ projectId }: { projectId: string }) {
   // Another project's meeting is recording: this panel shows the form, but it cannot start a second one.
   const busyElsewhere = recording.phase !== 'idle' && recording.projectId !== projectId
   const phase = busyElsewhere ? 'idle' : recording.phase
-  const { elapsed, levels, uploaded, recordingSystem, notice, pausedNotice, sent } = recording
+  const { elapsed, levels, uploaded, recordingSystem, notice, pausedNotice, recoveredNotice, micLost, sent, interrupted } = recording
   const error = formError || (busyElsewhere ? '' : recording.error)
   const segments = useLiveSegments(phase === 'recording' ? recording.meetingId : null)
 
@@ -107,7 +118,7 @@ export function RecorderPanel({ projectId }: { projectId: string }) {
               {mobile ? (
                 <p className="callout is-info">
                   <Smartphone className="icon" size={16} aria-hidden="true" />
-                  <span>Deja la pantalla encendida y esta página abierta mientras grabas. Ideal para reuniones presenciales: el teléfono capta a todos.</span>
+                  <span>{MOBILE_ADVICE[backgroundCapture()]}</span>
                 </p>
               ) : (
                 <label className="switch-row">
@@ -175,6 +186,18 @@ export function RecorderPanel({ projectId }: { projectId: string }) {
                 <TriangleAlert className="icon" size={16} aria-hidden="true" />
                 <span>Avisa a los participantes antes de grabar. No grabes datos sensibles.</span>
               </p>
+              {interrupted && !busyElsewhere && (
+                <div className="callout is-warn rec-interrupted">
+                  <TriangleAlert className="icon" size={16} aria-hidden="true" />
+                  <span>
+                    La grabación «{interrupted.title}» se cortó antes de terminar (el sistema cerró la página).{' '}
+                    <a href={`#/projects/${interrupted.projectId}/meetings/${interrupted.meetingId}`}>Ábrela para generar su minuta</a> con lo que alcanzó a subirse.
+                  </span>
+                  <button type="button" className="icon-btn" onClick={dismissInterrupted} aria-label="Descartar este aviso">
+                    <X className="icon" size={16} aria-hidden="true" />
+                  </button>
+                </div>
+              )}
               {busyElsewhere && (
                 <p className="callout is-info">
                   <Mic className="icon" size={16} aria-hidden="true" />
@@ -217,6 +240,19 @@ export function RecorderPanel({ projectId }: { projectId: string }) {
                 <p className="callout is-warn" role="status">
                   <Info className="icon" size={16} aria-hidden="true" />
                   <span>{notice}</span>
+                </p>
+              )}
+              {micLost && (
+                <div className="callout is-warn rec-mic-lost" role="alert">
+                  <MicOff className="icon" size={16} aria-hidden="true" />
+                  <span>El sistema pausó el micrófono y no pudimos retomarlo solos. Lo grabado hasta ahora está a salvo.</span>
+                  <button type="button" className="btn-secondary" onClick={reactivateMicrophone}>Reactivar micrófono</button>
+                </div>
+              )}
+              {recoveredNotice && (
+                <p className="callout is-info" role="status">
+                  <CircleCheck className="icon" size={16} aria-hidden="true" />
+                  <span>{recoveredNotice}</span>
                 </p>
               )}
               {pausedNotice && (

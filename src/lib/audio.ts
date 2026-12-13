@@ -117,6 +117,23 @@ export class SpeechSegmenter {
     this.close()
   }
 
+  /** True between utterances: nothing is being collected. */
+  get idle() {
+    return this.parts.length === 0
+  }
+
+  /** Where the next sample falls, in milliseconds from the start of the stream. */
+  get positionMs() {
+    return ((this.consumed + this.pendingLength) / this.rate) * 1000
+  }
+
+  /** Jumps the clock forward to `ms` after audio was missed, closing whatever was being collected. */
+  seek(ms: number) {
+    this.flush()
+    this.preroll = []
+    this.consumed = Math.max(this.consumed, Math.round((ms / 1000) * this.rate))
+  }
+
   private frame(frame: Float32Array) {
     const frameStart = this.consumed
     this.consumed += frame.length
@@ -221,13 +238,35 @@ export function supportsSystemAudio() {
   return /Chrome|Edg\//.test(ua) && !/Firefox|FxiOS/.test(ua) && 'getDisplayMedia' in navigator.mediaDevices
 }
 
+function isIos() {
+  // iPadOS presents itself as a Mac; only the touch points give it away.
+  return /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1)
+}
+
 /**
- * Phones and tablets: no screen capture and a touch (coarse) pointer. There the others can only be recorded
- * by the device's own microphone, which is what in-person meetings need anyway.
+ * Phones and tablets: there the others can only be recorded by the device's own microphone, which is what
+ * in-person meetings need anyway. Android and iOS are named because some of their browsers expose
+ * getDisplayMedia without implementing it; anything else counts when it has a touch (coarse) pointer and no screen capture.
  */
 export function isMobileRecorder() {
+  if (isIos() || /Android/.test(navigator.userAgent)) return true
   const canCaptureScreen = !!navigator.mediaDevices && 'getDisplayMedia' in navigator.mediaDevices
   return !canCaptureScreen && window.matchMedia('(pointer: coarse)').matches
+}
+
+/**
+ * What happens to the microphone when the page leaves the screen (another app, locked phone):
+ * - 'continues': Chrome on Android keeps capturing; only the live processing stops, and the backup recording fills it in.
+ * - 'stops': iOS ends the capture of installed web apps and of browsers other than Safari. The recorder reopens it on return.
+ * - 'unreliable': Safari on iOS and the rest usually go on, but the system may pause the microphone.
+ */
+export function backgroundCapture(): 'continues' | 'stops' | 'unreliable' {
+  const ua = navigator.userAgent
+  if (isIos()) {
+    const installed = (navigator as { standalone?: boolean }).standalone === true || window.matchMedia('(display-mode: standalone)').matches
+    return installed || /CriOS|FxiOS|EdgiOS/.test(ua) ? 'stops' : 'unreliable'
+  }
+  return /Android/.test(ua) && /Chrome\//.test(ua) && !/Firefox/.test(ua) ? 'continues' : 'unreliable'
 }
 
 /** Where the "Ellos" track comes from: a shared tab/screen (Chrome, Edge) or an audio input such as a virtual loopback device (any browser). */
@@ -254,38 +293,202 @@ export async function listAudioInputs(askPermission: boolean): Promise<AudioInpu
     .sort((a, b) => Number(b.isVirtual) - Number(a.isVirtual))
 }
 
+// The meeting tap sends ~60 ms of audio per message (a message per render quantum floods the main thread on phones)
+// and stamps each one with the wall-clock time of its first sample, so a suspension shows up as a jump in time.
+const MEETING_TAP_WORKLET = `
+class MeetingTap extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.size = Math.ceil((sampleRate * 0.06) / 128) * 128;
+    this.buffer = new Float32Array(this.size);
+    this.filled = 0;
+    this.at = 0;
+  }
+  send() {
+    this.port.postMessage({ at: this.at, samples: this.buffer.slice(0, this.filled) });
+    this.filled = 0;
+  }
+  process(inputs) {
+    const channel = inputs[0][0];
+    if (!channel || channel.length > this.size) return true;
+    if (this.filled + channel.length > this.size) this.send();
+    if (this.filled === 0) this.at = Date.now();
+    this.buffer.set(channel, this.filled);
+    this.filled += channel.length;
+    if (this.filled >= this.size) this.send();
+    return true;
+  }
+}
+registerProcessor('meeting-tap', MeetingTap);`
+
+type TapBatch = { at: number; samples: Float32Array }
+
 type RecorderEvents = {
   onChunk: (chunk: Chunk) => void
   onLevel: (track: Track, level: number) => void
   onSystemAudioLost: () => void
-  /** The microphone delivered no audio for gapMs (the browser suspended the page): nothing was recorded meanwhile. */
-  onGap?: (gapMs: number) => void
+  /**
+   * The microphone delivered no live audio for a while (the system suspended the page or took the microphone away).
+   * recoveredMs of it were rescued from the backup recording and arrive as chunks; lostMs were not recorded at all.
+   */
+  onGap?: (recoveredMs: number, lostMs: number) => void
+  /** The microphone stopped and reopening it did not bring the audio back (true), or it works again (false). */
+  onMicLost?: (lost: boolean) => void
 }
 
+export type RecorderOptions = {
+  /** Phones: keep a backup recording of the microphone to fill what the live path misses, and reopen the microphone when the system stops it. */
+  resilient?: boolean
+}
+
+// All in wall-clock milliseconds (Date.now()).
+type Span = { from: number; to: number }
+type BackupPart = Span & { blob: Blob }
+
 // Audio arrives every few milliseconds while the page runs; a longer silence from the tap means a suspension.
-const GAP_MS = 2000
+const GAP_MS = 1000
+// The segmenter's clock follows the samples it receives; past this lag behind the wall clock it is moved forward.
+const RESYNC_MS = 500
+// Shorter stretches of backup audio are not worth a chunk of their own.
+const MIN_FILL_MS = 500
+// A backup part with nothing to fill is thrown away at this age, which bounds the memory it takes.
+const BACKUP_PART_MS = 120_000
+// While live audio is missing, the backup is read this often, so it keeps reaching the server from the background.
+const FILL_EVERY_MS = 20_000
+const WATCHDOG_MS = 2000
+// With the page in view, this long without microphone audio means the system stopped it.
+const STALL_MS = 2500
+// A muted microphone (a phone call, another app) usually comes back on its own.
+const MUTED_GRACE_MS = 6000
+const REOPEN_EVERY_MS = 8000
+const MAX_REOPENS = 5
+const RECORDER_STOP_TIMEOUT_MS = 3000
+
+function openMicrophone() {
+  return navigator.mediaDevices.getUserMedia({
+    audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+  })
+}
+
+// A paused microphone is recorded as exact zeros; a real room never is.
+function hasSignal(samples: Float32Array) {
+  for (let i = 0; i < samples.length; i += 8) if (Math.abs(samples[i]) > 1e-4) return true
+  return false
+}
+
+/**
+ * A second, continuous recording of the microphone made by the browser's own MediaRecorder. It does not depend on
+ * the AudioContext, so it keeps capturing where phones suspend audio processing for pages in the background.
+ * It is cut into consecutive parts; each is only decoded if the live path missed something during it.
+ */
+class MicBackup {
+  private stream: MediaStream
+  private current?: { recorder: MediaRecorder; from: number; blobs: Blob[] }
+
+  private constructor(stream: MediaStream) {
+    this.stream = stream
+  }
+
+  static start(stream: MediaStream) {
+    if (typeof MediaRecorder === 'undefined') return undefined
+    const backup = new MicBackup(stream)
+    backup.current = backup.begin()
+    return backup.current ? backup : undefined
+  }
+
+  /** When the part being recorded started. */
+  get since() {
+    return this.current?.from ?? Date.now()
+  }
+
+  private begin() {
+    try {
+      const recorder = new MediaRecorder(this.stream, { audioBitsPerSecond: 48_000 })
+      const part = { recorder, from: Date.now(), blobs: [] as Blob[] }
+      recorder.ondataavailable = (event) => {
+        if (event.data.size) part.blobs.push(event.data)
+      }
+      // Data is handed over every second, so a recorder that breaks still leaves what it had.
+      recorder.start(1000)
+      return part
+    } catch (error) {
+      console.warn('Backup recording unavailable', error)
+      return undefined
+    }
+  }
+
+  /** Closes the part being recorded and returns it; with `restart`, the next one starts first so nothing falls between them. */
+  rotate(restart: boolean): Promise<BackupPart | null> {
+    const previous = this.current
+    this.current = restart ? this.begin() : undefined
+    if (!previous) return Promise.resolve(null)
+    const to = Date.now()
+    return new Promise((resolve) => {
+      let settled = false
+      const done = () => {
+        if (settled) return
+        settled = true
+        const { recorder, from, blobs } = previous
+        resolve(blobs.length ? { from, to, blob: new Blob(blobs, { type: recorder.mimeType }) } : null)
+      }
+      if (previous.recorder.state === 'inactive') return done()
+      previous.recorder.onstop = done
+      previous.recorder.onerror = done
+      // A recorder the system broke may never report that it stopped.
+      setTimeout(done, RECORDER_STOP_TIMEOUT_MS)
+      try {
+        previous.recorder.stop()
+      } catch {
+        done()
+      }
+    })
+  }
+}
 
 /** Records the microphone ("Yo") and, optionally, the other participants ("Ellos") as separate 16 kHz mono speech segments. */
 export class MeetingRecorder {
   private ctx?: AudioContext
+  private mic?: MediaStream
+  private system?: MediaStream
   private streams: MediaStream[] = []
-  private cleanups: (() => void)[] = []
-  private segmenters = new Map<Track, SpeechSegmenter>()
+  private taps = new Map<Track, { segmenter: SpeechSegmenter; disconnect: () => void }>()
   private merger: TurnMerger
   private events: RecorderEvents
+  private stopped = false
+  // The recording's clock is the wall clock: startMs of every chunk is the time since startWall.
+  private startWall = 0
+  private lastAudioEnd = new Map<Track, number>()
+
+  // Only on phones (options.resilient):
+  private resilient = false
+  private backup?: MicBackup
+  private parts: BackupPart[] = []
+  // Stretches without live microphone audio, already over, still to be filled from the backup.
+  private gaps: Span[] = []
+  private collecting: Promise<void> = Promise.resolve()
+  private filling: Promise<void> = Promise.resolve()
+  private fill?: { segmenter: SpeechSegmenter; endWall: number }
+  private fillMerger: TurnMerger
+  private watchdog?: ReturnType<typeof setInterval>
+  // Since when audio is expected to arrive: the page came into view, or something was just done to bring it back.
+  private waitingSince = 0
+  private reviving = false
+  private nudged = false
+  private reopens = 0
+  private lastReopenAt = 0
+  private micLost = false
 
   constructor(events: RecorderEvents) {
     this.events = events
     this.merger = new TurnMerger(events.onChunk)
+    this.fillMerger = new TurnMerger(events.onChunk)
   }
 
-  async start(source: SystemSource) {
-    const mic = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-    })
-    this.streams.push(mic)
+  async start(source: SystemSource, options: RecorderOptions = {}) {
+    this.resilient = !!options.resilient
+    this.mic = await openMicrophone()
+    this.streams.push(this.mic)
 
-    let system: MediaStream | undefined
     if (source?.kind === 'display') {
       const display = await navigator.mediaDevices.getDisplayMedia({
         video: true,
@@ -300,16 +503,30 @@ export class MeetingRecorder {
         throw new Error('No se compartió audio. Vuelve a intentarlo y activa "Compartir audio" en el diálogo de Chrome.')
       }
       audioTracks[0].addEventListener('ended', () => this.events.onSystemAudioLost())
-      system = new MediaStream(audioTracks)
+      this.system = new MediaStream(audioTracks)
     } else if (source?.kind === 'device') {
       // A virtual device (BlackHole, VB-Cable…) carries the meeting app's output: keep it unprocessed.
-      system = await navigator.mediaDevices.getUserMedia({
+      this.system = await navigator.mediaDevices.getUserMedia({
         audio: { deviceId: { exact: source.deviceId }, echoCancellation: false, noiseSuppression: false, autoGainControl: false },
       })
-      this.streams.push(system)
-      system.getAudioTracks()[0]?.addEventListener('ended', () => this.events.onSystemAudioLost())
+      this.streams.push(this.system)
+      this.system.getAudioTracks()[0]?.addEventListener('ended', () => this.events.onSystemAudioLost())
     }
 
+    await this.openContext(this.mic)
+    this.startWall = this.waitingSince = Date.now()
+    this.lastAudioEnd.set('mic', this.startWall)
+    this.tap('mic', this.mic)
+    if (this.system) this.tap('sys', this.system)
+
+    if (this.resilient) {
+      this.watchMic(this.mic)
+      this.backup = MicBackup.start(this.mic)
+      this.watchdog = setInterval(() => this.keepAlive(), WATCHDOG_MS)
+    }
+  }
+
+  private async openContext(mic: MediaStream) {
     try {
       this.ctx = new AudioContext({ sampleRate: TARGET_RATE })
       this.ctx.createMediaStreamSource(mic).disconnect()
@@ -318,50 +535,295 @@ export class MeetingRecorder {
       await this.ctx?.close()
       this.ctx = new AudioContext()
     }
-    await this.ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([TAP_WORKLET], { type: 'text/javascript' })))
-
-    this.tap('mic', mic)
-    if (system) this.tap('sys', system)
+    await this.ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([MEETING_TAP_WORKLET], { type: 'text/javascript' })))
   }
 
   private tap(track: Track, stream: MediaStream) {
     const ctx = this.ctx!
     const source = ctx.createMediaStreamSource(stream)
-    const node = new AudioWorkletNode(ctx, 'tap')
-    let lastAudioAt = 0
+    const node = new AudioWorkletNode(ctx, 'meeting-tap')
     const segmenter = new SpeechSegmenter(ctx.sampleRate, (startMs, samples) => {
       const resampled = resample(samples, ctx.sampleRate)
       if (!isSilent(resampled)) this.merger.add(track, startMs, resampled)
     })
-    this.segmenters.set(track, segmenter)
-
-    node.port.onmessage = (e: MessageEvent<Float32Array>) => {
-      const now = performance.now()
-      if (track === 'mic' && lastAudioAt && now - lastAudioAt > GAP_MS) this.events.onGap?.(now - lastAudioAt)
-      lastAudioAt = now
-      segmenter.push(e.data)
-      let peak = 0
-      for (const v of e.data) peak = Math.max(peak, Math.abs(v))
-      this.events.onLevel(track, peak)
-    }
+    node.port.onmessage = (e: MessageEvent<TapBatch>) => this.onAudio(track, segmenter, ctx.sampleRate, e.data)
     source.connect(node)
-    this.cleanups.push(() => {
-      source.disconnect()
-      node.disconnect()
+    this.taps.set(track, {
+      segmenter,
+      disconnect: () => {
+        node.port.onmessage = null
+        source.disconnect()
+        node.disconnect()
+      },
     })
   }
 
-  /** Mobile browsers may suspend audio while the page is hidden; call when it is visible again. */
-  async resume() {
-    if (this.ctx && this.ctx.state !== 'running' && this.ctx.state !== 'closed') await this.ctx.resume().catch(() => {})
+  private micIsLive() {
+    const track = this.mic?.getAudioTracks()[0]
+    return track?.readyState === 'live' && !track.muted
+  }
+
+  private onAudio(track: Track, segmenter: SpeechSegmenter, rate: number, { at, samples }: TapBatch) {
+    if (this.stopped) return
+    // A microphone the system muted or ended still "delivers" silence: it counts as no audio, so the gap is seen and filled.
+    if (this.resilient && track === 'mic' && !this.micIsLive()) {
+      this.events.onLevel('mic', 0)
+      return
+    }
+    // Audio that stopped arriving leaves the segmenter's clock behind the wall clock. A long stop is a gap;
+    // a small lag (dropped buffers) is corrected between utterances, so no one is cut mid-sentence.
+    const clockMs = at - this.startWall
+    const behindMs = clockMs - segmenter.positionMs
+    if (behindMs > GAP_MS || (behindMs > RESYNC_MS && segmenter.idle)) {
+      const lastEnd = this.lastAudioEnd.get(track)
+      if (track === 'mic' && lastEnd !== undefined && at - lastEnd > GAP_MS) this.onGapClosed({ from: lastEnd, to: at })
+      // Blocks close too: what comes next must not be joined to audio from before the jump.
+      segmenter.seek(clockMs)
+      this.merger.flush()
+    }
+    this.lastAudioEnd.set(track, at + (samples.length / rate) * 1000)
+    segmenter.push(samples)
+    let peak = 0
+    for (const v of samples) peak = Math.max(peak, Math.abs(v))
+    this.events.onLevel(track, peak)
+  }
+
+  private onGapClosed(gap: Span) {
+    if (!this.backup) {
+      this.events.onGap?.(0, gap.to - gap.from)
+      return
+    }
+    this.gaps.push(gap)
+    // The backup holds what was said meanwhile: bring it in now rather than at its next turn.
+    void this.rotateBackup()
+  }
+
+  /** The stretch without microphone audio that is still going on at `now`, if it is longer than minMs. */
+  private openGap(now: number, minMs: number): Span | null {
+    const lastEnd = this.lastAudioEnd.get('mic')
+    return lastEnd !== undefined && now - lastEnd > minMs ? { from: lastEnd, to: now } : null
+  }
+
+  /** Closes the backup part being recorded and queues it. One at a time, so the parts stay in order. */
+  private collectPart(backup: MicBackup | undefined, restart: boolean) {
+    this.collecting = this.collecting.then(async () => {
+      const part = await backup?.rotate(restart)
+      if (part) this.parts.push(part)
+    })
+    return this.collecting
+  }
+
+  private async rotateBackup(final = false) {
+    await this.collectPart(this.backup, !final)
+    if (final) return this.drain(true)
+    // A part is read once the live audio had time to show whether it kept up until the part's end.
+    setTimeout(() => void this.drain(false), GAP_MS + 500)
+  }
+
+  private drain(final: boolean) {
+    this.filling = this.filling
+      .then(async () => {
+        while (this.parts.length && (final || Date.now() - this.parts[0].to > GAP_MS)) {
+          const part = this.parts.shift()!
+          await this.fillFrom(part, final)
+          this.gaps = this.gaps.filter((gap) => gap.to > part.to)
+        }
+        if (final || (this.parts.length === 0 && this.gaps.length === 0 && !this.openGap(Date.now(), GAP_MS))) this.closeFill()
+      })
+      .catch((error) => console.warn('Backup audio could not be used', error))
+    return this.filling
+  }
+
+  /** Turns the stretches of a backup part that the live path missed into chunks, at their place in the recording. */
+  private async fillFrom(part: BackupPart, final: boolean) {
+    const open = final ? this.openGap(part.to, MIN_FILL_MS) : this.openGap(Date.now(), GAP_MS)
+    const spans = [...this.gaps, ...(open ? [open] : [])]
+      .map((gap) => ({ from: Math.max(gap.from, part.from), to: Math.min(gap.to, part.to) }))
+      .filter((gap) => gap.to - gap.from >= MIN_FILL_MS)
+    if (spans.length === 0) return
+
+    const lengthOf = (span: Span) => span.to - span.from
+    let pcm: Float32Array
+    try {
+      pcm = await this.decode(part.blob)
+    } catch (error) {
+      console.warn('Backup audio could not be decoded', error)
+      this.events.onGap?.(0, spans.reduce((total, span) => total + lengthOf(span), 0))
+      return
+    }
+
+    const perMs = TARGET_RATE / 1000
+    const pcmMs = pcm.length / perMs
+    // The backup may have stopped for a while too (a frozen page, an ended microphone). That time is taken out of
+    // the longest gap, where it most likely happened, so the audio before and after it keeps its place.
+    const missingMs = Math.max(0, lengthOf(part) - pcmMs)
+    const longest = spans.reduce((a, b) => (lengthOf(b) > lengthOf(a) ? b : a))
+    let shiftMs = 0
+    let recoveredMs = 0
+    let lostMs = 0
+    for (const span of spans) {
+      const fromMs = Math.max(0, span.from - part.from - shiftMs)
+      if (span === longest && missingMs > RESYNC_MS) shiftMs = missingMs
+      const toMs = Math.min(span.to - part.from - shiftMs, pcmMs)
+      const samples = pcm.subarray(Math.round(fromMs * perMs), Math.round(Math.max(fromMs, toMs) * perMs))
+      const gotMs = samples.length / perMs
+      if (gotMs >= MIN_FILL_MS && hasSignal(samples)) {
+        this.feedFill(span.from, samples)
+        recoveredMs += gotMs
+        lostMs += Math.max(0, lengthOf(span) - gotMs)
+      } else {
+        lostMs += lengthOf(span)
+      }
+    }
+    this.events.onGap?.(recoveredMs, lostMs < GAP_MS ? 0 : lostMs)
+  }
+
+  private async decode(blob: Blob) {
+    const data = await blob.arrayBuffer()
+    let decoded: AudioBuffer
+    try {
+      // decodeAudioData takes the buffer away, hence the copy for the second attempt.
+      decoded = await this.ctx!.decodeAudioData(data.slice(0))
+    } catch {
+      decoded = await new OfflineAudioContext(1, 1, 44_100).decodeAudioData(data)
+    }
+    // A microphone recording carries the same signal on every channel.
+    return resample(decoded.getChannelData(0), decoded.sampleRate)
+  }
+
+  /** Backup audio that follows the previous piece goes through the same segmenter, so speech is not cut where parts meet. */
+  private feedFill(fromWall: number, samples: Float32Array) {
+    if (!this.fill || Math.abs(fromWall - this.fill.endWall) > RESYNC_MS) {
+      this.fill?.segmenter.flush()
+      const baseMs = fromWall - this.startWall
+      const segmenter = new SpeechSegmenter(TARGET_RATE, (startMs, speech) => {
+        if (!isSilent(speech)) this.fillMerger.add('mic', Math.round(baseMs + startMs), speech)
+      })
+      this.fill = { segmenter, endWall: fromWall }
+    }
+    this.fill.segmenter.push(samples)
+    this.fill.endWall += samples.length / (TARGET_RATE / 1000)
+  }
+
+  private closeFill() {
+    this.fill?.segmenter.flush()
+    this.fill = undefined
+    this.fillMerger.flush()
+  }
+
+  private watchMic(mic: MediaStream) {
+    // An ended microphone never comes back: open it again (at once if the page is in view, otherwise on return).
+    mic.getAudioTracks()[0]?.addEventListener('ended', () => void this.revive())
+  }
+
+  private keepAlive() {
+    if (this.stopped) return
+    const now = Date.now()
+    const missing = this.gaps.length > 0 || this.openGap(now, GAP_MS) !== null
+    if (this.backup && now - this.backup.since >= (missing ? FILL_EVERY_MS : BACKUP_PART_MS)) void this.rotateBackup()
+    void this.revive()
+  }
+
+  /**
+   * With the page in view the microphone must be delivering audio. If it is not, the system stopped it while the page
+   * was away: first the AudioContext is restarted and, if that is not enough, the microphone is opened again.
+   * `force` skips the waiting: the user asked for it, and their tap lets the browser start audio again.
+   */
+  private async revive(force = false) {
+    if (this.reviving || this.stopped || document.visibilityState !== 'visible') return
+    const now = Date.now()
+    const track = this.mic?.getAudioTracks()[0]
+    const ended = track?.readyState !== 'live'
+    if (!force) {
+      if (!ended && now - (this.lastAudioEnd.get('mic') ?? 0) < STALL_MS) {
+        this.nudged = false
+        this.reopens = 0
+        if (this.micLost) this.events.onMicLost?.((this.micLost = false))
+        return
+      }
+      if (!ended) {
+        // Audio may be about to return on its own: the page just came back, or something was just tried.
+        if (now - this.waitingSince < (track?.muted ? MUTED_GRACE_MS : STALL_MS)) return
+        if (!track?.muted && !this.nudged) {
+          // iOS can leave the context stopped, even while reporting it as running: suspend and resume restarts it.
+          // Not awaited: on iOS these promises may never settle.
+          this.nudged = true
+          this.waitingSince = now
+          if (this.ctx?.state === 'running') void this.ctx.suspend().catch(() => {})
+          void this.ctx?.resume().catch(() => {})
+          return
+        }
+      }
+      // Reopening already failed to bring the audio back: the user's tap may be what the browser is waiting for.
+      if (this.reopens > 0 && !this.micLost) this.events.onMicLost?.((this.micLost = true))
+      if (this.reopens >= MAX_REOPENS || now - this.lastReopenAt < REOPEN_EVERY_MS) return
+    }
+    this.reviving = true
+    this.lastReopenAt = now
+    this.reopens++
+    try {
+      await this.reopenMicrophone()
+    } catch (error) {
+      console.warn('Microphone could not be reopened', error)
+      if (!this.micLost) this.events.onMicLost?.((this.micLost = true))
+    } finally {
+      this.reviving = false
+    }
+  }
+
+  private async reopenMicrophone() {
+    const mic = await openMicrophone()
+    if (this.stopped) {
+      mic.getTracks().forEach((t) => t.stop())
+      return
+    }
+    // What the old backup holds stays in line to fill the gap that is about to close.
+    void this.collectPart(this.backup, false)
+    for (const tap of this.taps.values()) {
+      tap.segmenter.flush()
+      tap.disconnect()
+    }
+    this.taps.clear()
+    this.merger.flush()
+    this.mic?.getTracks().forEach((t) => t.stop())
+    this.streams = this.streams.filter((s) => s !== this.mic)
+    this.mic = mic
+    this.streams.push(mic)
+
+    // A fresh context: the old one may be the part that is stuck.
+    const previous = this.ctx
+    await this.openContext(mic)
+    void previous?.close().catch(() => {})
+    void this.ctx?.resume().catch(() => {})
+    this.waitingSince = Date.now()
+    this.tap('mic', mic)
+    if (this.system) this.tap('sys', this.system)
+    this.watchMic(mic)
+    this.backup = MicBackup.start(mic)
+  }
+
+  /** Call when the page is visible again: mobile browsers suspend audio while it is hidden. */
+  resume() {
+    this.waitingSince = Date.now()
+    if (this.ctx && this.ctx.state !== 'running' && this.ctx.state !== 'closed') void this.ctx.resume().catch(() => {})
+    if (this.resilient) void this.revive()
+  }
+
+  /** The user asked to get the microphone back after it could not be reopened automatically. */
+  reactivate() {
+    return this.revive(true)
   }
 
   async stop() {
-    for (const segmenter of this.segmenters.values()) segmenter.flush()
-    this.segmenters.clear()
+    if (this.stopped) return
+    this.stopped = true
+    clearInterval(this.watchdog)
+    for (const tap of this.taps.values()) tap.segmenter.flush()
     this.merger.flush()
-    this.cleanups.forEach((fn) => fn())
-    this.cleanups = []
+    // Whatever the live path missed up to this moment is still in the backup: it needs the context to be decoded.
+    if (this.backup) await this.rotateBackup(true)
+    for (const tap of this.taps.values()) tap.disconnect()
+    this.taps.clear()
     this.streams.forEach((s) => s.getTracks().forEach((t) => t.stop()))
     this.streams = []
     if (this.ctx && this.ctx.state !== 'closed') await this.ctx.close()

@@ -2,7 +2,18 @@ import { useSyncExternalStore } from 'react'
 import { fetchAuthSession } from 'aws-amplify/auth'
 import { uploadData } from 'aws-amplify/storage'
 import { client } from './client'
-import { MAX_MEETINGS_PER_DAY, MAX_MINUTES, MeetingRecorder, chunkPath, fileToChunks, type Chunk, type SystemSource, type Track } from './audio'
+import {
+  MAX_MEETINGS_PER_DAY,
+  MAX_MINUTES,
+  MeetingRecorder,
+  chunkPath,
+  fileToChunks,
+  isMobileRecorder,
+  type Chunk,
+  type SystemSource,
+  type Track,
+} from './audio'
+import { formatDuration } from './format'
 import type { SentBlock } from '../components/useLiveSegments'
 
 /**
@@ -21,9 +32,39 @@ export type RecordingState = {
   uploaded: number
   recordingSystem: boolean
   notice: string
+  /** Audio that was not recorded (the system paused the microphone). */
   pausedNotice: string
+  /** Audio the live path missed while the page was away, rescued from the backup recording. */
+  recoveredNotice: string
+  /** The microphone stopped and could not be reopened automatically: the user can ask again with reactivateMicrophone(). */
+  micLost: boolean
   sent: SentBlock[]
   error: string
+  /** A recording of this device that never finished (the system closed the page): its audio can still become a minuta. */
+  interrupted: InterruptedRecording | null
+}
+
+export type InterruptedRecording = { projectId: string; meetingId: string; title: string }
+
+// Survives the page being closed, so the next visit can offer to finish what was recorded.
+const INTERRUPTED_KEY = 'minuta.recording'
+
+function readInterrupted(): InterruptedRecording | null {
+  try {
+    const saved = JSON.parse(localStorage.getItem(INTERRUPTED_KEY) ?? 'null') as Partial<InterruptedRecording> | null
+    return saved?.projectId && saved.meetingId ? { projectId: saved.projectId, meetingId: saved.meetingId, title: saved.title ?? '' } : null
+  } catch {
+    return null
+  }
+}
+
+function saveInterrupted(recording: InterruptedRecording | null) {
+  try {
+    if (recording) localStorage.setItem(INTERRUPTED_KEY, JSON.stringify(recording))
+    else localStorage.removeItem(INTERRUPTED_KEY)
+  } catch {
+    // Storage blocked (private mode): the recording works the same, only without this reminder.
+  }
 }
 
 const IDLE: RecordingState = {
@@ -37,11 +78,14 @@ const IDLE: RecordingState = {
   recordingSystem: false,
   notice: '',
   pausedNotice: '',
+  recoveredNotice: '',
+  micLost: false,
   sent: [],
   error: '',
+  interrupted: null,
 }
 
-let state = IDLE
+let state: RecordingState = { ...IDLE, interrupted: readInterrupted() }
 const listeners = new Set<() => void>()
 let finishedListener: ((projectId: string, meetingId: string) => void) | null = null
 
@@ -50,6 +94,12 @@ let session: { meetingId: string; identityId: string; uploads: Promise<unknown>[
 // Blocks the recorder hands over before the meeting exists; uploaded as soon as it does.
 let early: Chunk[] = []
 let stopBackground: (() => void) | null = null
+// Wall-clock start of the recording: timers are slowed down or paused while the page is hidden, the clock is not.
+let startedAt = 0
+
+function elapsedNow() {
+  return Math.floor((Date.now() - startedAt) / 1000)
+}
 
 function set(patch: Partial<RecordingState>) {
   state = { ...state, ...patch }
@@ -79,6 +129,17 @@ export function onRecordingFinished(listener: (projectId: string, meetingId: str
 
 export function clearRecordingError() {
   if (state.error) set({ error: '' })
+}
+
+/** Forgets the reminder of a recording that never finished. */
+export function dismissInterrupted() {
+  saveInterrupted(null)
+  if (state.interrupted) set({ interrupted: null })
+}
+
+/** The user asks for the microphone again after the system stopped it: their tap lets the browser reopen it. */
+export function reactivateMicrophone() {
+  void recorder?.reactivate()
 }
 
 // The backend enforces the daily quota when processing; checking first avoids recording audio that cannot be processed.
@@ -142,6 +203,7 @@ async function finish(durationSec: number) {
   await client.models.Meeting.update({ id: s.meetingId, durationSec })
   const { data, errors } = await client.mutations.processMeeting({ meetingId: s.meetingId, identityId: s.identityId })
   if (!data?.ok) throw new Error(data?.error ?? errors?.[0]?.message ?? 'No se pudo iniciar el procesamiento')
+  saveInterrupted(null)
   reset()
   finishedListener?.(projectId, s.meetingId)
 }
@@ -152,20 +214,31 @@ function reset(error = '') {
   recorder = null
   session = null
   early = []
-  state = { ...IDLE, error }
+  state = { ...IDLE, error, interrupted: readInterrupted() }
   listeners.forEach((listener) => listener())
 }
 
+// Shorter rescues are not worth telling: they are hiccups, not time away from the page.
+const MIN_RECOVERED_NOTICE_MS = 3000
+// A gap reported this soon after the page was hidden is blamed on that.
+const AWAY_WINDOW_MS = 60_000
+
 /** Timer, wake lock, resume after the page was hidden, and a warning before closing the tab: only while recording. */
 function startBackground() {
-  let wasHidden = false
   let lock: WakeLockSentinel | null = null
   let active = true
+  let lastAwayAt = 0
+  let recoveredMs = 0
+  let lostMs = 0
+  let lostWhileAway = false
 
-  const timer = setInterval(() => {
-    set({ elapsed: state.elapsed + 1 })
-    if (state.elapsed >= MAX_MINUTES * 60) void stopRecording()
-  }, 1000)
+  startedAt = Date.now()
+  const tick = () => {
+    const elapsed = elapsedNow()
+    if (elapsed !== state.elapsed) set({ elapsed })
+    if (elapsed >= MAX_MINUTES * 60) void stopRecording()
+  }
+  const timer = setInterval(tick, 1000)
 
   // Keeps the screen on (a locked phone may stop the microphone). The lock drops whenever the page is hidden.
   async function acquireLock() {
@@ -179,11 +252,11 @@ function startBackground() {
   }
 
   function onVisibility() {
-    if (document.visibilityState === 'hidden') wasHidden = true
-    else {
-      void recorder?.resume()
-      void acquireLock()
-    }
+    lastAwayAt = Date.now()
+    if (document.visibilityState !== 'visible') return
+    tick()
+    recorder?.resume()
+    void acquireLock()
   }
 
   const onBeforeUnload = (event: BeforeUnloadEvent) => event.preventDefault()
@@ -200,14 +273,23 @@ function startBackground() {
     void lock?.release().catch(() => {})
   }
 
-  return (gapMs: number) => {
-    const seconds = Math.max(1, Math.round(gapMs / 1000))
+  return (recovered: number, lost: number) => {
+    recoveredMs += recovered
+    lostMs += lost
+    const away = document.visibilityState !== 'visible' || Date.now() - lastAwayAt < AWAY_WINDOW_MS
+    if (lost > 0 && away) lostWhileAway = true
+    const lostFor = formatDuration(Math.round(lostMs / 1000))
     set({
-      pausedNotice: wasHidden
-        ? `La grabación se pausó mientras estuviste fuera de la página (unos ${seconds} s). Lo que se dijo en ese momento no quedó grabado.`
-        : `La grabación se interrumpió unos ${seconds} s. Lo que se dijo en ese momento no quedó grabado.`,
+      recoveredNotice:
+        recoveredMs >= MIN_RECOVERED_NOTICE_MS
+          ? `Seguimos grabando mientras estuviste fuera: recuperamos ${formatDuration(Math.round(recoveredMs / 1000))} de audio y ya se está transcribiendo.`
+          : '',
+      pausedNotice: !lostMs
+        ? ''
+        : lostWhileAway
+          ? `El sistema pausó el micrófono mientras la app estuvo en segundo plano: no se grabaron unos ${lostFor}. Para no perder nada, deja esta pantalla abierta mientras grabas.`
+          : `La grabación se interrumpió unos ${lostFor}. Lo que se dijo en ese momento no quedó grabado.`,
     })
-    wasHidden = false
   }
 }
 
@@ -217,15 +299,18 @@ export async function startRecording(projectId: string, title: string, source: S
   let rec: MeetingRecorder | null = null
   try {
     await assertQuotaLeft()
-    let onGap: (gapMs: number) => void = () => {}
+    let onGap: (recoveredMs: number, lostMs: number) => void = () => {}
     rec = new MeetingRecorder({
       onChunk: upload,
       onLevel: (track, level) => set({ levels: { ...state.levels, [track]: level } }),
       onSystemAudioLost: () => set({ recordingSystem: false, notice: 'Se perdió el audio de los demás. Sigo grabando solo tu micrófono.' }),
-      onGap: (gapMs) => onGap(gapMs),
+      onGap: (recoveredMs, lostMs) => onGap(recoveredMs, lostMs),
+      onMicLost: (micLost) => set({ micLost }),
     })
-    await rec.start(source)
+    // On phones the system may suspend audio processing or take the microphone away while the page is hidden.
+    await rec.start(source, { resilient: isMobileRecorder() })
     await createMeeting(projectId, title)
+    saveInterrupted({ projectId, meetingId: session!.meetingId, title })
     recorder = rec
     onGap = startBackground()
     set({ phase: 'recording', recordingSystem: source !== null })
@@ -240,8 +325,11 @@ export async function stopRecording() {
   try {
     stopBackground?.()
     stopBackground = null
+    const durationSec = elapsedNow()
+    set({ elapsed: durationSec, phase: 'uploading' })
+    // Stopping also brings in whatever the backup recording still holds, as more blocks to upload.
     await recorder?.stop()
-    await finish(state.elapsed)
+    await finish(durationSec)
   } catch (err) {
     // The audio already uploaded stays in the meeting: it can be processed later from the meeting page.
     reset(err instanceof Error ? err.message : String(err))
@@ -270,4 +358,5 @@ export async function processInterruptedMeeting(meetingId: string) {
   if (!identityId) throw new Error('No se pudo obtener tu identidad. Vuelve a iniciar sesión.')
   const { data, errors } = await client.mutations.processMeeting({ meetingId, identityId })
   if (!data?.ok) throw new Error(data?.error ?? errors?.[0]?.message ?? 'No se pudo iniciar el procesamiento')
+  if (state.interrupted?.meetingId === meetingId) dismissInterrupted()
 }

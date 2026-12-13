@@ -5,6 +5,7 @@ import { getAmplifyDataClientConfig } from '@aws-amplify/backend/function/runtim
 import { env } from '$amplify/env/issue-api-token';
 import type { Schema } from '../../data/resource';
 import { MAX_TOKENS_PER_USER, generateToken, hashToken } from '../shared/tokens';
+import { collect } from '../shared/paging';
 
 const { resourceConfig, libraryOptions } = await getAmplifyDataClientConfig(env);
 Amplify.configure(resourceConfig, libraryOptions);
@@ -21,12 +22,15 @@ export const handler: AppSyncResolverHandler<Args, Result> = async (event) => {
   const label = event.arguments.label.trim();
   if (!label || label.length > 40) return { ok: false, error: 'El nombre debe tener entre 1 y 40 caracteres' };
 
-  const { data: existing, errors: listErrors } = await client.models.ApiToken.list({
-    filter: { ownerKey: { eq: ownerKey } },
-    limit: 1000,
-  });
-  if (listErrors) {
-    console.error('ApiToken.list failed', JSON.stringify(listErrors));
+  let existing: { id: string }[];
+  try {
+    existing = await collect(
+      (nextToken) =>
+        client.models.ApiToken.list({ filter: { ownerKey: { eq: ownerKey } }, limit: 1000, nextToken, selectionSet: ['id'] }),
+      MAX_TOKENS_PER_USER,
+    );
+  } catch (error) {
+    console.error('ApiToken.list failed', error);
     return { ok: false, error: 'No pudimos crear el token' };
   }
   if (existing.length >= MAX_TOKENS_PER_USER) {

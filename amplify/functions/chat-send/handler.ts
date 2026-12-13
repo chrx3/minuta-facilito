@@ -6,6 +6,7 @@ import { getAmplifyDataClientConfig } from '@aws-amplify/backend/function/runtim
 import { env } from '$amplify/env/chat-send';
 import type { Schema } from '../../data/resource';
 import { MAX_CHAT_MESSAGES_PER_DAY } from '../shared/models';
+import { collect } from '../shared/paging';
 
 const { resourceConfig, libraryOptions } = await getAmplifyDataClientConfig(env);
 Amplify.configure(resourceConfig, libraryOptions);
@@ -42,19 +43,35 @@ export const handler: AppSyncResolverHandler<Args, Result> = async (event) => {
   if (meetingId !== undefined && !/^[\w-]{1,64}$/.test(meetingId)) return { ok: false, error: 'Reunión inválida' };
 
   const today = new Date().toISOString().slice(0, 10);
-  const { data: todays, errors } = await client.models.ChatMessage.list({
-    filter: { owner: { eq: ownerKey }, role: { eq: 'USER' }, createdAt: { beginsWith: today } },
-    limit: 1000,
-  });
-  if (errors) {
-    console.error('ChatMessage.list failed', JSON.stringify(errors));
+  let sentToday: number;
+  try {
+    const todays = await collect(
+      (nextToken) =>
+        client.models.ChatMessage.list({
+          filter: { owner: { eq: ownerKey }, role: { eq: 'USER' }, createdAt: { beginsWith: today } },
+          limit: 1000,
+          nextToken,
+          selectionSet: ['id'],
+        }),
+      MAX_CHAT_MESSAGES_PER_DAY,
+    );
+    sentToday = todays.length;
+  } catch (error) {
+    console.error('ChatMessage.list failed', error);
     return { ok: false, error: 'No pudimos enviar el mensaje' };
   }
-  if (todays.length >= MAX_CHAT_MESSAGES_PER_DAY) {
+  if (sentToday >= MAX_CHAT_MESSAGES_PER_DAY) {
     return { ok: false, error: `Llegaste al límite de ${MAX_CHAT_MESSAGES_PER_DAY} mensajes por día` };
   }
 
-  await client.models.ChatMessage.create({ owner: ownerKey, conversationId, role: 'USER', content: text, status: 'DONE' });
+  const { data: question } = await client.models.ChatMessage.create({
+    owner: ownerKey,
+    conversationId,
+    role: 'USER',
+    content: text,
+    status: 'DONE',
+  });
+  if (!question) return { ok: false, error: 'No pudimos enviar el mensaje' };
   const { data: reply } = await client.models.ChatMessage.create({
     owner: ownerKey,
     conversationId,
@@ -64,18 +81,28 @@ export const handler: AppSyncResolverHandler<Args, Result> = async (event) => {
   });
   if (!reply) return { ok: false, error: 'No pudimos enviar el mensaje' };
 
-  await lambda.send(
-    new InvokeCommand({
-      FunctionName: CHAT_AGENT_FUNCTION,
-      InvocationType: 'Event',
-      Payload: JSON.stringify({
-        conversationId,
-        replyId: reply.id,
-        ownerKey,
-        timeZone: validTimeZone(event.arguments.timeZone),
-        meetingId,
+  try {
+    await lambda.send(
+      new InvokeCommand({
+        FunctionName: CHAT_AGENT_FUNCTION,
+        InvocationType: 'Event',
+        Payload: JSON.stringify({
+          conversationId,
+          replyId: reply.id,
+          ownerKey,
+          timeZone: validTimeZone(event.arguments.timeZone),
+          meetingId,
+        }),
       }),
-    }),
-  );
+    );
+  } catch (error) {
+    // Nobody will answer this reply: close it so the conversation is not left waiting.
+    console.error('chat-agent invoke failed', error);
+    await client.models.ChatMessage.update({
+      id: reply.id,
+      status: 'ERROR',
+      content: 'No pude responder esta vez. Intenta de nuevo en un momento.',
+    });
+  }
   return { ok: true };
 };

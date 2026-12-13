@@ -1,5 +1,6 @@
 import type { generateClient } from 'aws-amplify/data';
 import type { Schema } from '../../data/resource';
+import { collect } from './paging';
 
 type DataClient = ReturnType<typeof generateClient<Schema>>;
 
@@ -19,21 +20,6 @@ export function setDataClient(dataClient: DataClient) {
 // The data client may return the owner as "<sub>" or as the stored "<sub>::<username>".
 function isOwnedBy(owner: string | null | undefined, principal: Principal) {
   return !!owner && (owner === principal.ownerKey || owner === principal.ownerKey.split('::')[0]);
-}
-
-type Page<T> = { data: T[]; nextToken?: string | null; errors?: unknown };
-
-// Filtered list calls scan a page and then filter it, so a page can come back empty with more to read.
-async function collect<T>(fetchPage: (nextToken: string | null) => Promise<Page<T>>, max = 2000) {
-  const items: T[] = [];
-  let nextToken: string | null = null;
-  do {
-    const page: Page<T> = await fetchPage(nextToken);
-    if (page.errors) throw new Error(`List failed: ${JSON.stringify(page.errors)}`);
-    items.push(...page.data);
-    nextToken = page.nextToken ?? null;
-  } while (nextToken && items.length < max);
-  return items;
 }
 
 type Task = Schema['Task']['type'];

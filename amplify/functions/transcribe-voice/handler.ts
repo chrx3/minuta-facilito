@@ -7,6 +7,7 @@ import { getAmplifyDataClientConfig } from '@aws-amplify/backend/function/runtim
 import { env } from '$amplify/env/transcribe-voice';
 import type { Schema } from '../../data/resource';
 import { MAX_VOICE_NOTE_SECONDS, MAX_VOICE_NOTES_PER_DAY } from '../shared/models';
+import { collect } from '../shared/paging';
 import { speechSeconds, transcribeWav } from '../shared/voxtral';
 
 const { resourceConfig, libraryOptions } = await getAmplifyDataClientConfig(env);
@@ -46,14 +47,16 @@ export const handler: AppSyncResolverHandler<Args, Result> = async (event) => {
     if (seconds > MAX_VOICE_NOTE_SECONDS + 1) return { ok: false, error: `La nota de voz supera los ${MAX_VOICE_NOTE_SECONDS} segundos.` };
 
     const today = new Date().toISOString().slice(0, 10);
-    const { data: todays, errors } = await client.models.VoiceNote.list({
-      filter: { owner: { eq: ownerKey }, createdAt: { beginsWith: today } },
-      limit: 1000,
-    });
-    if (errors) {
-      console.error('VoiceNote.list failed', JSON.stringify(errors));
-      return { ok: false, error: 'No pudimos transcribir la nota de voz' };
-    }
+    const todays = await collect(
+      (nextToken) =>
+        client.models.VoiceNote.list({
+          filter: { owner: { eq: ownerKey }, createdAt: { beginsWith: today } },
+          limit: 1000,
+          nextToken,
+          selectionSet: ['id'],
+        }),
+      MAX_VOICE_NOTES_PER_DAY,
+    );
     if (todays.length >= MAX_VOICE_NOTES_PER_DAY) {
       return { ok: false, error: `Llegaste al límite de ${MAX_VOICE_NOTES_PER_DAY} notas de voz por día` };
     }

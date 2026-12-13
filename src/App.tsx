@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useAuthenticator } from '@aws-amplify/ui-react'
+import { signOut } from 'aws-amplify/auth'
 import { Bot, FolderKanban, LayoutGrid, LogOut, Mic, Sparkles, User } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { viewVariants } from './lib/motion'
@@ -44,7 +45,7 @@ function hashOf(route: Route) {
 }
 
 export default function App() {
-  const { authStatus, user, signOut } = useAuthenticator((ctx) => [ctx.authStatus, ctx.user])
+  const { authStatus, user } = useAuthenticator((ctx) => [ctx.authStatus, ctx.user])
   const [route, setRouteState] = useState<Route>(() => routeFromHash(window.location.hash))
   const setRoute = (next: Route) => {
     window.location.hash = hashOf(next)

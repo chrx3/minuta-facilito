@@ -151,6 +151,7 @@ function MeetingDetail({ meeting, projectName, tasks, onBack, onOpenBoard }: {
     return () => clearInterval(timer)
   }, [processing])
   const stuck = processing && now - Date.parse(meeting.updatedAt) > STUCK_AFTER_MS
+  const audioGone = player.audioState === 'missing' || player.audioState === 'expired'
 
   function closeAgent() {
     agentTriggerRef.current?.focus({ preventScroll: true })
@@ -239,8 +240,10 @@ function MeetingDetail({ meeting, projectName, tasks, onBack, onOpenBoard }: {
         </div>
       )}
       {meeting.status === 'RECORDING' && <RecordingStatus meetingId={meeting.id} />}
-      {stuck && <MeetingRetry meetingId={meeting.id} message="La minuta está tardando más de lo normal." />}
-      {failed && <MeetingRetry meetingId={meeting.id} message={meeting.errorMessage ?? 'Hubo un error al procesar la reunión.'} />}
+      {stuck && <MeetingRetry meetingId={meeting.id} message="La minuta está tardando más de lo normal." audioGone={audioGone} />}
+      {failed && (
+        <MeetingRetry meetingId={meeting.id} message={meeting.errorMessage ?? 'Hubo un error al procesar la reunión.'} audioGone={audioGone} />
+      )}
 
       {showRecording && <MeetingPlayerBar player={player} />}
 

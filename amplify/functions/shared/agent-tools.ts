@@ -285,6 +285,12 @@ function isProposal(task: Task) {
   return task.status === 'PROPOSED';
 }
 
+// Agents get the day of the week wrong when they work it out from a date, so it travels with the due date.
+function weekdayOf(isoDate: string | null | undefined) {
+  const day = new Date(`${isoDate}T12:00:00Z`);
+  return isoDate && !Number.isNaN(day.getTime()) ? new Intl.DateTimeFormat('es', { timeZone: 'UTC', weekday: 'long' }).format(day) : null;
+}
+
 function taskSummary(task: Task, projectName?: string) {
   return {
     id: task.id,
@@ -292,6 +298,7 @@ function taskSummary(task: Task, projectName?: string) {
     estado: task.status ?? 'TODO',
     responsable: task.assignee ?? null,
     fechaLimite: task.dueDate ?? null,
+    diaLimite: weekdayOf(task.dueDate),
     proyectoId: task.projectId,
     ...(projectName ? { proyecto: projectName } : {}),
     reunionId: task.meetingId ?? null,

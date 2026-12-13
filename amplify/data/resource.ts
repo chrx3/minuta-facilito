@@ -150,7 +150,8 @@ const schema = a.schema({
 
   processMeeting: a
     .mutation()
-    .arguments({ meetingId: a.id().required(), identityId: a.string().required() })
+    // timeZone: where the user is, so relative dates in the minuta ("mañana") count from their day, not from UTC's.
+    .arguments({ meetingId: a.id().required(), identityId: a.string().required(), timeZone: a.string() })
     .returns(a.customType({ ok: a.boolean().required(), error: a.string() }))
     .handler(a.handler.function(startProcessing))
     .authorization((allow) => [allow.authenticated()]),

@@ -22,7 +22,7 @@ const STUCK_AFTER_MS = 20 * 60_000;
 // Each retry transcribes the whole meeting again, so a meeting that keeps failing is not retried forever.
 const MAX_RETRIES = 3;
 
-type Args = { meetingId: string; identityId: string };
+type Args = { meetingId: string; identityId: string; timeZone?: string | null };
 type Result = { ok: boolean; error?: string };
 
 export const handler: AppSyncResolverHandler<Args, Result> = async (event) => {
@@ -35,8 +35,21 @@ export const handler: AppSyncResolverHandler<Args, Result> = async (event) => {
   }
 };
 
+// The day of the meeting where the user is. In UTC an evening meeting in America already falls on the next day,
+// and the minuta would date "mañana" a day late.
+function localDate(iso: string, timeZone?: string | null) {
+  if (timeZone) {
+    try {
+      return new Intl.DateTimeFormat('en-CA', { timeZone }).format(new Date(iso));
+    } catch {
+      // Not a time zone this runtime knows: the UTC day is the best guess left.
+    }
+  }
+  return iso.slice(0, 10);
+}
+
 async function startProcessing(event: AppSyncResolverEvent<Args>): Promise<Result> {
-  const { meetingId, identityId } = event.arguments;
+  const { meetingId, identityId, timeZone } = event.arguments;
   const caller = event.identity as { sub?: string; username?: string } | null;
   if (!caller?.sub || !caller.username) return { ok: false, error: 'No autenticado' };
   // Owner-based auth stores "<sub>::<username>" in DynamoDB, but the data client returns only "<sub>".
@@ -95,7 +108,7 @@ async function startProcessing(event: AppSyncResolverEvent<Args>): Promise<Resul
   const input = JSON.stringify({
     meetingId,
     owner: storedOwner,
-    meetingDate: (meeting.startedAt ?? meeting.createdAt).slice(0, 10),
+    meetingDate: localDate(meeting.startedAt ?? meeting.createdAt, timeZone),
     chunks,
   });
   let started = false;

@@ -95,6 +95,7 @@ const schema = a.schema({
     .authorization((allow) => [allow.authenticated()]),
 
   // In-app assistant. Messages are written only by the chat functions; the owner reads them live.
+  // The owner cannot delete them: the daily limit counts today's messages, and deleting them would reset it.
   ChatMessage: a
     .model({
       conversationId: a.string().required(),
@@ -105,7 +106,7 @@ const schema = a.schema({
       steps: a.string().array(),
       owner: a.string(),
     })
-    .authorization((allow) => [allow.owner().to(['read', 'delete'])]),
+    .authorization((allow) => [allow.owner().to(['read'])]),
 
   sendChatMessage: a
     .mutation()

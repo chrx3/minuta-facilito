@@ -88,7 +88,7 @@ export default function App() {
   return (
     <div className="shell">
       <header className="topbar">
-        <span className="brand"><BrandMark size={28} />Minuta Facilito</span>
+        <span className="brand"><BrandMark size={28} /><span className="brand-name">Minuta Facilito</span></span>
         <AppNav items={navItems} />
         <span className="user">
           <button className="record-cta" onClick={() => setRoute({ name: 'record' })} aria-label="Grabar reunión">

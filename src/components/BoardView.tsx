@@ -25,7 +25,7 @@ import {
   type ScreenReaderInstructions,
 } from '@dnd-kit/core'
 import { SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable'
-import { Bot, Inbox, ListChecks, Sparkles, X } from 'lucide-react'
+import { Bot, ClipboardCheck, Inbox, ListChecks, Sparkles, X } from 'lucide-react'
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react'
 import { client, TASK_COLUMNS, type Project, type Task, type TaskStatus } from '../lib/client'
 import { EASE_OUT } from '../lib/motion'
@@ -165,8 +165,12 @@ function BoardColumn({ status, label, tasks, isTarget, sorting, projectName, arr
   )
 }
 
-export function BoardView({ onGoToProjects }: { onGoToProjects?: () => void }) {
+export function BoardView({ onGoToProjects, onOpenMeeting }: {
+  onGoToProjects?: () => void
+  onOpenMeeting?: (projectId: string, meetingId: string) => void
+}) {
   const [tasks, setTasks] = useState<Task[]>([])
+  const [proposals, setProposals] = useState<Task[]>([])
   const [projects, setProjects] = useState<Project[]>([])
   const [projectFilter, setProjectFilter] = useState('')
   const [loaded, setLoaded] = useState(false)
@@ -284,7 +288,10 @@ export function BoardView({ onGoToProjects }: { onGoToProjects?: () => void }) {
     const onError = () => setLoadError('Revisa tu conexión e inténtalo de nuevo.')
     const taskSub = client.models.Task.observeQuery().subscribe({
       // Proposals live on their meeting page until approved; once approved they arrive here as new tasks.
-      next: ({ items, isSynced }) => applySnapshot(items.filter((t) => !isProposal(t)), isSynced),
+      next: ({ items, isSynced }) => {
+        setProposals(items.filter(isProposal))
+        applySnapshot(items.filter((t) => !isProposal(t)), isSynced)
+      },
       error: onError,
     })
     const projectSub = client.models.Project.observeQuery().subscribe({ next: ({ items }) => setProjects([...items]), error: onError })
@@ -513,6 +520,19 @@ export function BoardView({ onGoToProjects }: { onGoToProjects?: () => void }) {
     onDragCancel: ({ active }) => `Cancelaste el movimiento de «${titleOf(active.id)}».`,
   }
 
+  // Proposals are reviewed on their meeting page: the board says how many wait and opens the meeting with the newest one.
+  const review = useMemo(() => {
+    const waiting = proposals.filter((t) => t.meetingId && (!projectFilter || t.projectId === projectFilter))
+    if (waiting.length === 0) return null
+    const newest = waiting.reduce((a, b) => (a.createdAt > b.createdAt ? a : b))
+    return {
+      count: waiting.length,
+      meetings: new Set(waiting.map((t) => t.meetingId)).size,
+      projectId: newest.projectId,
+      meetingId: newest.meetingId!,
+    }
+  }, [proposals, projectFilter])
+
   const boardTasks = tasks.filter((t) => TASK_COLUMNS.some((c) => c.status === statusOf(t)))
   const openCount = boardTasks.filter((t) => statusOf(t) !== 'DONE').length
 
@@ -556,6 +576,19 @@ export function BoardView({ onGoToProjects }: { onGoToProjects?: () => void }) {
         )}
       </AnimatePresence>
 
+      {loaded && !loadError && review && onOpenMeeting && (
+        <div className="callout is-info board-alert board-review" role="status">
+          <ClipboardCheck className="icon" size={16} aria-hidden="true" />
+          <span>
+            {review.count === 1 ? '1 tarea propuesta espera' : `${review.count} tareas propuestas esperan`} tu revisión
+            {review.meetings > 1 ? ` en ${review.meetings} reuniones` : ''}. Llegan al tablero cuando las apruebas.
+          </span>
+          <button className="small" onClick={() => onOpenMeeting(review.projectId, review.meetingId)}>
+            {review.meetings > 1 ? 'Revisar la más reciente' : 'Revisar'}
+          </button>
+        </div>
+      )}
+
       {loadError ? (
         <ErrorState title="No pudimos cargar tu tablero" message={loadError} onRetry={retry} />
       ) : !loaded ? (
@@ -566,7 +599,7 @@ export function BoardView({ onGoToProjects }: { onGoToProjects?: () => void }) {
           title="Tu tablero está vacío"
           action={onGoToProjects && <button onClick={onGoToProjects}>Ir a Proyectos</button>}
         >
-          Graba una reunión en un proyecto y las tareas aparecerán aquí. Tus agentes de IA también pueden crearlas y avanzarlas.
+          Graba una reunión en un proyecto: las tareas que apruebes en su minuta aparecerán aquí. Tus agentes de IA también pueden crearlas y avanzarlas.
         </EmptyState>
       ) : (
         <DndContext

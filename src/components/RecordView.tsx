@@ -13,6 +13,7 @@ export function RecordView() {
   const [projectId, setProjectId] = useState('')
   const [newName, setNewName] = useState('')
   const [creating, setCreating] = useState(false)
+  const [createError, setCreateError] = useState<string | null>(null)
 
   useEffect(() => {
     const sub = client.models.Project.observeQuery().subscribe({
@@ -32,11 +33,16 @@ export function RecordView() {
     e.preventDefault()
     if (!newName.trim()) return
     setCreating(true)
-    const { data } = await client.models.Project.create({ name: newName.trim() })
-    setCreating(false)
-    if (data) {
+    setCreateError(null)
+    try {
+      const { data } = await client.models.Project.create({ name: newName.trim() })
+      if (!data) throw new Error('Project not created')
       setProjectId(data.id)
       setNewName('')
+    } catch {
+      setCreateError('No pudimos crear el proyecto. Inténtalo de nuevo.')
+    } finally {
+      setCreating(false)
     }
   }
 
@@ -64,13 +70,14 @@ export function RecordView() {
         </select>
         {projectId === NEW_PROJECT && (
           <form className="inline-form" onSubmit={createProject}>
-            <input placeholder="Nombre del proyecto" value={newName} onChange={(e) => setNewName(e.target.value)} required />
+            <input placeholder="Nombre del proyecto" aria-label="Nombre del proyecto" value={newName} onChange={(e) => setNewName(e.target.value)} required />
             <button type="submit" disabled={creating}>
               <Plus className="icon" size={16} aria-hidden="true" />
               Crear
             </button>
           </form>
         )}
+        {createError && <p className="error" role="alert">{createError}</p>}
       </div>
 
       {projectId && projectId !== NEW_PROJECT && (

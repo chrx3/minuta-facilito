@@ -17,6 +17,7 @@ const TOOLS = [
   ['buscar_en_reuniones', 'qué se dijo sobre un tema'],
   ['listar_tareas / ver_tarea', 'tu tablero, con filtros e historial'],
   ['crear_tarea / actualizar_tarea / comentar_tarea', 'el agente avanza tareas y deja notas que ves en vivo'],
+  ['descartar_tarea', 'borra una tarea propuesta que no quieres en tu tablero'],
 ]
 
 function CopyButton({ value, label }: { value: string; label: string }) {
@@ -86,18 +87,26 @@ export function AgentsView() {
     setError(null)
     setNewToken(null)
     setCreating(true)
-    const { data, errors } = await client.mutations.issueApiToken({ label: label.trim() })
-    setCreating(false)
-    if (errors || !data?.ok || !data.token) {
-      setError(data?.error ?? 'No pudimos crear el token')
-      return
+    try {
+      const { data, errors } = await client.mutations.issueApiToken({ label: label.trim() })
+      if (errors || !data?.ok || !data.token) setError(data?.error ?? 'No pudimos crear el token. Inténtalo de nuevo.')
+      else setNewToken(data.token)
+    } catch {
+      setError('No pudimos crear el token. Revisa tu conexión e inténtalo de nuevo.')
+    } finally {
+      setCreating(false)
     }
-    setNewToken(data.token)
   }
 
   async function revoke(token: ApiToken) {
     setConfirmingId(null)
-    await client.models.ApiToken.delete({ id: token.id })
+    setError(null)
+    try {
+      const { errors } = await client.models.ApiToken.delete({ id: token.id })
+      if (errors?.length) throw new Error(errors[0].message)
+    } catch {
+      setError(`No pudimos revocar el token «${token.label}». Inténtalo de nuevo.`)
+    }
   }
 
   const serverName = 'minuta-facilito'

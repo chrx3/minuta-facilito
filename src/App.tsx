@@ -107,7 +107,12 @@ export default function App() {
       <main className="content" ref={mainRef} tabIndex={-1}>
         <AnimatePresence mode="wait" initial={false}>
           <motion.div key={viewKey} variants={viewVariants} initial="initial" animate="animate" exit="exit">
-            {route.name === 'board' && <BoardView onGoToProjects={() => setRoute({ name: 'projects' })} />}
+            {route.name === 'board' && (
+              <BoardView
+                onGoToProjects={() => setRoute({ name: 'projects' })}
+                onOpenMeeting={(projectId, meetingId) => setRoute({ name: 'meeting', projectId, meetingId })}
+              />
+            )}
             {route.name === 'chat' && <ChatView />}
             {route.name === 'record' && <RecordView />}
             {route.name === 'agents' && <AgentsView />}

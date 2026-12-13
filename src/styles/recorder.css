@@ -1,6 +1,16 @@
 /* Meeting recorder */
 .recorder { display: flex; flex-direction: column; gap: 16px; margin-bottom: 32px; padding: 24px; transition: border-color var(--dur-base) var(--ease-out), box-shadow var(--dur-base) var(--ease-out); }
 .recorder .callout { margin: 0; }
+/* What happened to the audio while recording: also shown on the meeting page */
+.rec-notices { display: flex; flex-direction: column; gap: 8px; }
+.meeting > .rec-notices { margin-bottom: 16px; }
+.rec-notices .callout { margin: 0; }
+/* A callout with a button: the text takes the room, the button sits at the end and drops below on narrow screens */
+.callout-action { flex-wrap: wrap; align-items: center; }
+.callout-action > span { flex: 1 1 220px; }
+.callout-action > .icon { align-self: flex-start; }
+.callout-action > button { flex: none; margin-left: auto; }
+.callout-action a { color: inherit; font-weight: 600; text-underline-offset: 2px; }
 .rec-form { display: flex; flex-direction: column; gap: 12px; }
 /* Rhythm: tight inside a group, generous before the next one */
 .rec-form > .switch-row { margin-top: 8px; }
@@ -27,7 +37,7 @@
   display: inline-flex; align-items: center; gap: 8px; padding: 5px 12px 5px 10px; border-radius: 999px;
   font-size: 0.8125rem; font-weight: 650; color: var(--danger); background: var(--danger-soft);
 }
-.rec-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--rec); animation: pulse-dot 1.6s ease-out infinite; }
+.rec-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--rec); animation: pulse-dot 1.6s ease-out infinite; }
 .rec-timer { font-size: clamp(2.25rem, 7vw, 3.25rem); line-height: 1; font-weight: 600; letter-spacing: -0.03em; }
 .rec-progress { height: 4px; border-radius: 999px; background: var(--surface-3); overflow: hidden; }
 .rec-progress > span { display: block; height: 100%; background: var(--rec); transform-origin: left; transition: transform 1s linear; }
@@ -121,7 +131,22 @@
 .recording-bar .btn-stop { align-self: auto; }
 .shell:has(.recording-bar) .content { padding-bottom: 96px; }
 .shell:has(.recording-bar) .chat-dock { bottom: 84px; }
+/* Narrow screens: the navigation is a floating bar at the bottom, so this one sits right above it */
+@media (max-width: 720px) {
+  .recording-bar { bottom: calc(84px + env(safe-area-inset-bottom)); }
+  .shell:has(.recording-bar) .content { padding-bottom: calc(172px + env(safe-area-inset-bottom)); }
+  .shell:has(.recording-bar) .chat-dock { bottom: calc(148px + env(safe-area-inset-bottom)); }
+}
 @media (max-width: 560px) {
   .recording-bar-title { display: none; }
   .recording-bar { justify-content: space-between; }
+}
+
+/* Touch screens: controls a thumb can hit, and text fields at 16px (iOS zooms the page into smaller ones) */
+@media (pointer: coarse) {
+  .recording-bar-actions button { min-height: 44px; padding: 8px 14px; }
+  .recorder input, .recorder select, .record-project input, .record-project select { min-height: 48px; font-size: 16px; }
+  .callout-action > .btn-secondary { min-height: 44px; }
+  .meeting > .back { min-height: 44px; }
+  .processing > button { min-height: 44px; }
 }

@@ -20,6 +20,9 @@ body {
   scrollbar-color: var(--border-strong) transparent;
 }
 
+/* While a meeting records, pulling the page down must not reload it */
+html[data-recording] { overscroll-behavior-y: contain; }
+
 ::selection { background: var(--accent-soft-strong); color: var(--text); }
 
 h1, h2, h3, h4 { margin: 0; text-wrap: balance; }

@@ -90,6 +90,13 @@
 .processing > .icon { color: var(--accent-text); }
 .processing .hint { margin-top: 2px; color: var(--text); opacity: 0.75; }
 .processing .indeterminate { left: 20px; right: 20px; bottom: 12px; background: var(--accent-soft-strong); }
+.processing > div { flex: 1; min-width: 0; }
+.processing > button { flex: none; }
+/* Narrow screens: the action takes its own line instead of squeezing the text */
+@media (max-width: 560px) {
+  .processing { flex-wrap: wrap; }
+  .processing > button { flex: 1 1 100%; }
+}
 .meeting-error { display: flex; gap: 12px; align-items: flex-start; margin-bottom: 16px; color: var(--danger); }
 .meeting-error .icon { flex: none; margin-top: 1px; }
 

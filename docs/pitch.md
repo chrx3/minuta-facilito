@@ -56,7 +56,7 @@ Una restricción que se volvió una decisión de diseño: en la cuenta del reto,
 
 - **Costo:** alrededor de un centavo de dólar por hora de reunión entre transcripción y minuta. El detalle de la estimación está en el README.
 - **Límites anti-abuso:**
-  - 10 reuniones procesadas por día;
+  - 50 reuniones procesadas por día;
   - máximo 60 minutos por reunión;
   - 60 mensajes de chat y 40 notas de voz por día;
   - el MCP con throttling de 10 solicitudes por segundo y máximo 5 tokens por usuario.

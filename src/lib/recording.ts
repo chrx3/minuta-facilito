@@ -177,17 +177,28 @@ async function createMeeting(projectId: string, title: string) {
   early = []
 }
 
+// Phones change networks mid-meeting (Wi-Fi to mobile data, a lift): a block that fails is tried again before giving up.
+const UPLOAD_RETRY_MS = [1500, 4000, 10_000]
+
+async function putChunk(path: string, wav: Blob) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await uploadData({ path, data: wav, options: { contentType: 'audio/wav' } }).result
+      return
+    } catch (error) {
+      if (attempt >= UPLOAD_RETRY_MS.length) throw error
+      await new Promise((resolve) => setTimeout(resolve, UPLOAD_RETRY_MS[attempt]))
+    }
+  }
+}
+
 function upload(chunk: Chunk) {
   const s = session
   if (!s) {
     early.push(chunk)
     return
   }
-  const task = uploadData({
-    path: chunkPath(s.identityId, s.meetingId, chunk),
-    data: chunk.wav,
-    options: { contentType: 'audio/wav' },
-  }).result.then(() => {
+  const task = putChunk(chunkPath(s.identityId, s.meetingId, chunk), chunk.wav).then(() => {
     if (session !== s) return
     set({ uploaded: state.uploaded + 1, sent: [...state.sent, { startMs: chunk.startMs, track: chunk.track, sentAt: state.elapsed }] })
   })
@@ -223,7 +234,23 @@ const MIN_RECOVERED_NOTICE_MS = 3000
 // A gap reported this soon after the page was hidden is blamed on that.
 const AWAY_WINDOW_MS = 60_000
 
-/** Timer, wake lock, resume after the page was hidden, and a warning before closing the tab: only while recording. */
+/**
+ * The back button or gesture must not take the user out of the app mid-recording (on a phone that closes the page).
+ * The screen where the recording starts gets a twin entry in the history: going back past it lands on the first of
+ * the two, and from there the user is sent forward again. Both show the same screen, so nothing seems to happen.
+ */
+function guardBackNavigation() {
+  const FLOOR = 'recording-floor'
+  history.replaceState(FLOOR, '')
+  history.pushState(null, '')
+  const onPopState = (event: PopStateEvent) => {
+    if (event.state === FLOOR) history.forward()
+  }
+  window.addEventListener('popstate', onPopState)
+  return () => window.removeEventListener('popstate', onPopState)
+}
+
+/** Timer, wake lock, resume after the page was hidden, and guards against leaving the page: only while recording. */
 function startBackground() {
   let lock: WakeLockSentinel | null = null
   let active = true
@@ -264,12 +291,18 @@ function startBackground() {
   void acquireLock()
   document.addEventListener('visibilitychange', onVisibility)
   window.addEventListener('beforeunload', onBeforeUnload)
+  // Desktop browsers already ask before leaving the site; on phones the back gesture just closes the page.
+  const releaseBack = isMobileRecorder() ? guardBackNavigation() : () => {}
+  // Lets the styles switch off pull-to-refresh, which would reload the page and cut the recording.
+  document.documentElement.toggleAttribute('data-recording', true)
 
   stopBackground = () => {
     active = false
     clearInterval(timer)
     document.removeEventListener('visibilitychange', onVisibility)
     window.removeEventListener('beforeunload', onBeforeUnload)
+    releaseBack()
+    document.documentElement.removeAttribute('data-recording')
     void lock?.release().catch(() => {})
   }
 

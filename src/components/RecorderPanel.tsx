@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { AudioLines, CircleCheck, Info, LoaderCircle, Mic, MicOff, Monitor, Smartphone, Square, TriangleAlert, Upload, Users, X, type LucideIcon } from 'lucide-react'
+import { AudioLines, Info, LoaderCircle, Mic, Monitor, Smartphone, Square, TriangleAlert, Upload, Users, X, type LucideIcon } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { formatClock } from '../lib/format'
 import { EASE_OUT } from '../lib/motion'
@@ -12,21 +12,24 @@ import {
   type AudioInput,
   type SystemSource,
 } from '../lib/audio'
-import { dismissInterrupted, reactivateMicrophone, startRecording, stopRecording, uploadRecordingFile, useRecording } from '../lib/recording'
+import { dismissInterrupted, startRecording, stopRecording, uploadRecordingFile, useRecording } from '../lib/recording'
 import { LiveTranscript } from './LiveTranscript'
+import { RecordingNotices } from './RecordingNotices'
 import { liveTurns, useLiveSegments } from './useLiveSegments'
 
 const SCAN = 'scan'
 const DISPLAY = 'display'
 
-// What to expect if the phone leaves this page while recording; iOS stops the microphone of installed web apps.
-const MOBILE_ADVICE = {
-  continues:
-    'Ideal para reuniones presenciales: el teléfono capta a todos. Si cambias de app, la grabación sigue y la transcripción se pone al día cuando vuelves.',
-  unreliable:
-    'Ideal para reuniones presenciales: el teléfono capta a todos. Deja esta pantalla abierta mientras grabas (la mantenemos encendida): si sales, el sistema puede pausar el micrófono.',
-  stops:
-    'Ideal para reuniones presenciales: el teléfono capta a todos. Deja esta pantalla abierta mientras grabas (la mantenemos encendida): en iPhone y iPad el micrófono se pausa si cambias de app o bloqueas la pantalla, y se retoma al volver.',
+// What to expect if the phone leaves this page while recording. The screen only stays on by itself where the browser can hold it.
+function mobileAdvice() {
+  const stay = `Deja esta pantalla abierta mientras grabas${'wakeLock' in navigator ? ' (la mantenemos encendida)' : ''}`
+  const advice = {
+    continues: 'Si cambias de app, la grabación sigue y la transcripción se pone al día cuando vuelves.',
+    unreliable: `${stay}: si sales, el sistema puede pausar el micrófono.`,
+    stops: `${stay}: en iPhone y iPad el micrófono se pausa si cambias de app o bloqueas la pantalla, y se retoma al volver.`,
+    'stops-installed': `${stay}: la app instalada en iPhone y iPad pausa el micrófono si cambias de app o bloqueas la pantalla, y lo retoma al volver. Si necesitas salir mientras grabas, abre Minuta Facilito en Safari.`,
+  }
+  return `Ideal para reuniones presenciales: el teléfono capta a todos. ${advice[backgroundCapture()]}`
 }
 
 /** The form to start a meeting and, while it records, its live view. The recording itself lives in lib/recording. */
@@ -43,7 +46,7 @@ export function RecorderPanel({ projectId }: { projectId: string }) {
   // Another project's meeting is recording: this panel shows the form, but it cannot start a second one.
   const busyElsewhere = recording.phase !== 'idle' && recording.projectId !== projectId
   const phase = busyElsewhere ? 'idle' : recording.phase
-  const { elapsed, levels, uploaded, recordingSystem, notice, pausedNotice, recoveredNotice, micLost, sent, interrupted } = recording
+  const { elapsed, levels, uploaded, recordingSystem, sent, interrupted } = recording
   const error = formError || (busyElsewhere ? '' : recording.error)
   const segments = useLiveSegments(phase === 'recording' ? recording.meetingId : null)
 
@@ -118,7 +121,7 @@ export function RecorderPanel({ projectId }: { projectId: string }) {
               {mobile ? (
                 <p className="callout is-info">
                   <Smartphone className="icon" size={16} aria-hidden="true" />
-                  <span>{MOBILE_ADVICE[backgroundCapture()]}</span>
+                  <span>{mobileAdvice()}</span>
                 </p>
               ) : (
                 <label className="switch-row">
@@ -187,10 +190,10 @@ export function RecorderPanel({ projectId }: { projectId: string }) {
                 <span>Avisa a los participantes antes de grabar. No grabes datos sensibles.</span>
               </p>
               {interrupted && !busyElsewhere && (
-                <div className="callout is-warn rec-interrupted">
+                <div className="callout is-warn callout-action">
                   <TriangleAlert className="icon" size={16} aria-hidden="true" />
                   <span>
-                    La grabación «{interrupted.title}» se cortó antes de terminar (el sistema cerró la página).{' '}
+                    La grabación «{interrupted.title}» quedó sin terminar: la página se cerró mientras grababa.{' '}
                     <a href={`#/projects/${interrupted.projectId}/meetings/${interrupted.meetingId}`}>Ábrela para generar su minuta</a> con lo que alcanzó a subirse.
                   </span>
                   <button type="button" className="icon-btn" onClick={dismissInterrupted} aria-label="Descartar este aviso">
@@ -235,37 +238,17 @@ export function RecorderPanel({ projectId }: { projectId: string }) {
                 <LevelMeter label="Yo" icon={Mic} level={shown(levels.mic)} />
                 {recordingSystem && <LevelMeter label="Ellos" icon={Users} level={shown(levels.sys)} />}
               </div>
-              <p className="hint num">{uploaded} tramos con voz subidos · máximo {MAX_MINUTES} minutos</p>
-              {notice && (
-                <p className="callout is-warn" role="status">
-                  <Info className="icon" size={16} aria-hidden="true" />
-                  <span>{notice}</span>
-                </p>
-              )}
-              {micLost && (
-                <div className="callout is-warn rec-mic-lost" role="alert">
-                  <MicOff className="icon" size={16} aria-hidden="true" />
-                  <span>El sistema pausó el micrófono y no pudimos retomarlo solos. Lo grabado hasta ahora está a salvo.</span>
-                  <button type="button" className="btn-secondary" onClick={reactivateMicrophone}>Reactivar micrófono</button>
-                </div>
-              )}
-              {recoveredNotice && (
-                <p className="callout is-info" role="status">
-                  <CircleCheck className="icon" size={16} aria-hidden="true" />
-                  <span>{recoveredNotice}</span>
-                </p>
-              )}
-              {pausedNotice && (
-                <p className="callout is-warn" role="status">
-                  <TriangleAlert className="icon" size={16} aria-hidden="true" />
-                  <span>{pausedNotice}</span>
-                </p>
-              )}
+              <p className="hint num">{uploaded} {uploaded === 1 ? 'tramo con voz subido' : 'tramos con voz subidos'} · máximo {MAX_MINUTES} minutos</p>
+              <RecordingNotices />
               <section className="rec-transcript" aria-labelledby="rec-transcript-title">
                 <h4 id="rec-transcript-title"><span className="live-dot" aria-hidden="true" />En vivo</h4>
                 <LiveTranscript
                   turns={liveTurns(segments, sent, elapsed)}
-                  empty="Los turnos aparecen aquí unos segundos después de cada pausa."
+                  empty={
+                    recordingSystem
+                      ? 'Los turnos aparecen aquí unos segundos después de cada pausa.'
+                      : 'La conversación aparece aquí por tramos, más o menos cada medio minuto.'
+                  }
                 />
               </section>
               <button className="btn-stop btn-lg" onClick={() => void stopRecording()}>
@@ -280,7 +263,7 @@ export function RecorderPanel({ projectId }: { projectId: string }) {
               <LoaderCircle className="icon spin" size={22} aria-hidden="true" />
               <div>
                 <strong>{phase === 'uploading' ? 'Subiendo audio…' : 'Iniciando la transcripción…'}</strong>
-                <p className="hint num">{phase === 'uploading' ? `${uploaded} tramos subidos` : 'Un momento, te llevamos a la minuta.'}</p>
+                <p className="hint num">{phase === 'uploading' ? `${uploaded} ${uploaded === 1 ? 'tramo subido' : 'tramos subidos'}` : 'Un momento, te llevamos a la minuta.'}</p>
               </div>
               <span className="indeterminate" aria-hidden="true" />
             </div>

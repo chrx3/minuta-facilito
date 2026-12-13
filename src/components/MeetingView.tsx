@@ -10,6 +10,7 @@ import { liveTurns, useLiveSegments } from './useLiveSegments'
 import { MeetingPlayerBar, MeetingTranscript } from './MeetingPlayer'
 import { useMeetingPlayer, type Transcript } from './useMeetingPlayer'
 import { ProposedTasks } from './ProposedTasks'
+import { RecordingNotices } from './RecordingNotices'
 import { processInterruptedMeeting, stopRecording, useRecording } from '../lib/recording'
 import { formatClock } from '../lib/format'
 import { EmptyState } from './ui/EmptyState'
@@ -327,19 +328,22 @@ function RecordingStatus({ meetingId }: { meetingId: string }) {
 
   if (recording.meetingId === meetingId) {
     return (
-      <div className="card processing" role="status">
-        <span className="rec-dot" aria-hidden="true" />
-        <div>
-          <strong>Grabando en este dispositivo · <span className="num">{formatClock(recording.elapsed)}</span></strong>
-          <p className="hint">La conversación aparece abajo a medida que se transcribe.</p>
+      <>
+        <div className="card processing" role="status">
+          <span className="rec-dot" aria-hidden="true" />
+          <div>
+            <strong>Grabando en este dispositivo · <span className="num">{formatClock(recording.elapsed)}</span></strong>
+            <p className="hint">La conversación aparece abajo a medida que se transcribe.</p>
+          </div>
+          {recording.phase === 'recording' && (
+            <button type="button" className="btn-stop" onClick={() => void stopRecording()}>
+              <Square className="icon" size={13} fill="currentColor" aria-hidden="true" />
+              Terminar y generar minuta
+            </button>
+          )}
         </div>
-        {recording.phase === 'recording' && (
-          <button type="button" className="btn-stop" onClick={() => void stopRecording()}>
-            <Square className="icon" size={13} fill="currentColor" aria-hidden="true" />
-            Terminar y generar minuta
-          </button>
-        )}
-      </div>
+        <RecordingNotices />
+      </>
     )
   }
 
@@ -364,7 +368,7 @@ function RecordingStatus({ meetingId }: { meetingId: string }) {
         <strong>{cutOff ? 'La grabación se cortó antes de terminar' : 'Grabando en otro dispositivo'}</strong>
         <p className="hint">
           {cutOff
-            ? 'El sistema cerró la página mientras grababas. Genera la minuta con lo que alcanzó a subirse.'
+            ? 'La página se cerró mientras grababas. Genera la minuta con lo que alcanzó a subirse.'
             : 'La conversación aparece abajo a medida que se transcribe. Si la grabación se cortó (por ejemplo, se cerró la página), genera la minuta con lo que alcanzó a subirse.'}
         </p>
         {error && <p className="callout is-danger" role="alert">{error}</p>}

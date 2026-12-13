@@ -1,4 +1,4 @@
-import { Eye, LoaderCircle, Square } from 'lucide-react'
+import { Eye, LoaderCircle, MicOff, Square } from 'lucide-react'
 import { formatClock } from '../lib/format'
 import { stopRecording, useRecording } from '../lib/recording'
 
@@ -10,12 +10,20 @@ export function RecordingBar({ hiddenOn, onOpen }: { hiddenOn: string | null; on
   if (hiddenOn === 'record' || hiddenOn === recording.projectId || hiddenOn === recording.meetingId) return null
   const { projectId, meetingId } = recording
   const busy = recording.phase !== 'recording'
+  // The microphone needs the user's tap to come back: "Ver en vivo" leads to the button that does it.
+  const micLost = !busy && recording.micLost
 
   return (
     <div className="recording-bar" role="status">
       <span className="rec-badge">
-        {busy ? <LoaderCircle className="icon spin" size={14} aria-hidden="true" /> : <span className="rec-dot" aria-hidden="true" />}
-        {busy ? 'Generando minuta…' : 'Grabando'}
+        {busy ? (
+          <LoaderCircle className="icon spin" size={14} aria-hidden="true" />
+        ) : micLost ? (
+          <MicOff className="icon" size={14} aria-hidden="true" />
+        ) : (
+          <span className="rec-dot" aria-hidden="true" />
+        )}
+        {busy ? 'Generando minuta…' : micLost ? 'Micrófono en pausa' : 'Grabando'}
       </span>
       {!busy && <span className="rec-timer num" role="timer">{formatClock(recording.elapsed)}</span>}
       <span className="recording-bar-title">{recording.title}</span>

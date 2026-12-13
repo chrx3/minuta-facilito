@@ -257,14 +257,16 @@ export function isMobileRecorder() {
 /**
  * What happens to the microphone when the page leaves the screen (another app, locked phone):
  * - 'continues': Chrome on Android keeps capturing; only the live processing stops, and the backup recording fills it in.
- * - 'stops': iOS ends the capture of installed web apps and of browsers other than Safari. The recorder reopens it on return.
+ * - 'stops': iOS ends the capture of browsers other than Safari. The recorder reopens the microphone on return.
+ * - 'stops-installed': the same for a web app added to the iOS home screen, where opening it in Safari is the way out.
  * - 'unreliable': Safari on iOS and the rest usually go on, but the system may pause the microphone.
  */
-export function backgroundCapture(): 'continues' | 'stops' | 'unreliable' {
+export function backgroundCapture(): 'continues' | 'stops' | 'stops-installed' | 'unreliable' {
   const ua = navigator.userAgent
   if (isIos()) {
     const installed = (navigator as { standalone?: boolean }).standalone === true || window.matchMedia('(display-mode: standalone)').matches
-    return installed || /CriOS|FxiOS|EdgiOS/.test(ua) ? 'stops' : 'unreliable'
+    if (installed) return 'stops-installed'
+    return /CriOS|FxiOS|EdgiOS/.test(ua) ? 'stops' : 'unreliable'
   }
   return /Android/.test(ua) && /Chrome\//.test(ua) && !/Firefox/.test(ua) ? 'continues' : 'unreliable'
 }
@@ -370,10 +372,17 @@ function openMicrophone() {
   })
 }
 
-// A paused microphone is recorded as exact zeros; a real room never is.
-function hasSignal(samples: Float32Array) {
-  for (let i = 0; i < samples.length; i += 8) if (Math.abs(samples[i]) > 1e-4) return true
-  return false
+// A microphone the system paused is recorded as digital silence; a real room, however quiet, never is.
+// Returns how many milliseconds of 16 kHz samples are such silence, measured in windows of a tenth of a second.
+function pausedMs(samples: Float32Array) {
+  const window = TARGET_RATE / 10
+  let paused = 0
+  for (let start = 0; start + window <= samples.length; start += window) {
+    let live = false
+    for (let i = start; i < start + window && !live; i += 4) live = Math.abs(samples[i]) > 1e-4
+    if (!live) paused += 100
+  }
+  return paused
 }
 
 /**
@@ -429,7 +438,8 @@ class MicBackup {
         if (settled) return
         settled = true
         const { recorder, from, blobs } = previous
-        resolve(blobs.length ? { from, to, blob: new Blob(blobs, { type: recorder.mimeType }) } : null)
+        // An empty part still counts: it tells that nothing was recorded during its time.
+        resolve({ from, to, blob: new Blob(blobs, { type: recorder.mimeType }) })
       }
       if (previous.recorder.state === 'inactive') return done()
       previous.recorder.onstop = done
@@ -465,6 +475,8 @@ export class MeetingRecorder {
   private parts: BackupPart[] = []
   // Stretches without live microphone audio, already over, still to be filled from the backup.
   private gaps: Span[] = []
+  // Up to when the backup parts already read reach: a gap beyond it that no later part covers was not recorded at all.
+  private backupReadUntil = 0
   private collecting: Promise<void> = Promise.resolve()
   private filling: Promise<void> = Promise.resolve()
   private fill?: { segmenter: SpeechSegmenter; endWall: number }
@@ -514,7 +526,7 @@ export class MeetingRecorder {
     }
 
     await this.openContext(this.mic)
-    this.startWall = this.waitingSince = Date.now()
+    this.startWall = this.waitingSince = this.backupReadUntil = Date.now()
     this.lastAudioEnd.set('mic', this.startWall)
     this.tap('mic', this.mic)
     if (this.system) this.tap('sys', this.system)
@@ -628,28 +640,52 @@ export class MeetingRecorder {
           await this.fillFrom(part, final)
           this.gaps = this.gaps.filter((gap) => gap.to > part.to)
         }
+        if (final) {
+          // No part is left to cover what is still missing: the backup was not recording either.
+          const now = Date.now()
+          this.reportGap(0, this.missedBetween(this.missing(now, MIN_FILL_MS), this.backupReadUntil, now))
+          this.gaps = []
+        }
         if (final || (this.parts.length === 0 && this.gaps.length === 0 && !this.openGap(Date.now(), GAP_MS))) this.closeFill()
       })
       .catch((error) => console.warn('Backup audio could not be used', error))
     return this.filling
   }
 
+  /** Every stretch without live microphone audio still to be filled, including the one going on at `now` if it is longer than openMinMs. */
+  private missing(now: number, openMinMs: number) {
+    const open = this.openGap(now, openMinMs)
+    return open ? [...this.gaps, open] : this.gaps
+  }
+
+  /** How much of the given gaps falls between two moments. */
+  private missedBetween(gaps: Span[], from: number, to: number) {
+    return gaps.reduce((total, gap) => total + Math.max(0, Math.min(gap.to, to) - Math.max(gap.from, from)), 0)
+  }
+
+  private reportGap(recoveredMs: number, lostMs: number) {
+    const lost = lostMs < GAP_MS ? 0 : lostMs
+    if (recoveredMs > 0 || lost > 0) this.events.onGap?.(recoveredMs, lost)
+  }
+
   /** Turns the stretches of a backup part that the live path missed into chunks, at their place in the recording. */
   private async fillFrom(part: BackupPart, final: boolean) {
-    const open = final ? this.openGap(part.to, MIN_FILL_MS) : this.openGap(Date.now(), GAP_MS)
-    const spans = [...this.gaps, ...(open ? [open] : [])]
-      .map((gap) => ({ from: Math.max(gap.from, part.from), to: Math.min(gap.to, part.to) }))
-      .filter((gap) => gap.to - gap.from >= MIN_FILL_MS)
-    if (spans.length === 0) return
-
+    const gaps = final ? this.missing(part.to, MIN_FILL_MS) : this.missing(Date.now(), GAP_MS)
+    // Between the previous part and this one no backup was recording (the system had ended the microphone).
+    let lostMs = this.missedBetween(gaps, this.backupReadUntil, part.from)
+    this.backupReadUntil = Math.max(this.backupReadUntil, part.to)
     const lengthOf = (span: Span) => span.to - span.from
+    const spans = gaps
+      .map((gap) => ({ from: Math.max(gap.from, part.from), to: Math.min(gap.to, part.to) }))
+      .filter((gap) => lengthOf(gap) >= MIN_FILL_MS)
+    if (spans.length === 0) return this.reportGap(0, lostMs)
+
     let pcm: Float32Array
     try {
-      pcm = await this.decode(part.blob)
+      pcm = part.blob.size ? await this.decode(part.blob) : new Float32Array(0)
     } catch (error) {
       console.warn('Backup audio could not be decoded', error)
-      this.events.onGap?.(0, spans.reduce((total, span) => total + lengthOf(span), 0))
-      return
+      return this.reportGap(0, lostMs + spans.reduce((total, span) => total + lengthOf(span), 0))
     }
 
     const perMs = TARGET_RATE / 1000
@@ -660,22 +696,19 @@ export class MeetingRecorder {
     const longest = spans.reduce((a, b) => (lengthOf(b) > lengthOf(a) ? b : a))
     let shiftMs = 0
     let recoveredMs = 0
-    let lostMs = 0
     for (const span of spans) {
       const fromMs = Math.max(0, span.from - part.from - shiftMs)
       if (span === longest && missingMs > RESYNC_MS) shiftMs = missingMs
       const toMs = Math.min(span.to - part.from - shiftMs, pcmMs)
       const samples = pcm.subarray(Math.round(fromMs * perMs), Math.round(Math.max(fromMs, toMs) * perMs))
-      const gotMs = samples.length / perMs
-      if (gotMs >= MIN_FILL_MS && hasSignal(samples)) {
+      const gotMs = samples.length / perMs - pausedMs(samples)
+      if (gotMs >= MIN_FILL_MS) {
         this.feedFill(span.from, samples)
         recoveredMs += gotMs
-        lostMs += Math.max(0, lengthOf(span) - gotMs)
-      } else {
-        lostMs += lengthOf(span)
       }
+      lostMs += Math.max(0, lengthOf(span) - (gotMs >= MIN_FILL_MS ? gotMs : 0))
     }
-    this.events.onGap?.(recoveredMs, lostMs < GAP_MS ? 0 : lostMs)
+    this.reportGap(recoveredMs, lostMs)
   }
 
   private async decode(blob: Blob) {

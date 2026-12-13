@@ -5,7 +5,7 @@
 Minuta Facilito es una aplicación web que graba una reunión desde el navegador, transcribe el audio con IA, redacta una minuta (resumen, decisiones, transcripción limpia y tareas con responsable y fecha) y te propone esas tareas para que las revises y las pases a un tablero personal que se actualiza en tiempo real. En la página de cada reunión puedes escuchar la grabación con la transcripción sincronizada y pedirle al agente de la reunión, escribiendo o dictando, que ajuste las propuestas. Además, un servidor MCP ya implementado permite que agentes como Claude Code trabajen sobre esas tareas y que el avance se vea en el tablero sin tocarlo a mano. Y la propia web tiene un **Asistente** (vista «Asistente») que responde sobre tus reuniones y tareas y puede crear, mover y comentar tareas conversando, usando las mismas 10 herramientas que el servidor MCP.
 
 - **Demo en vivo:** https://main.d32v0mfvwuzke0.amplifyapp.com
-- **Video de demostración:** _pendiente de publicar_ <!-- TODO antes de entregar: enlace público del video (máximo 5 minutos) -->
+- **Video de demostración (4:12):** https://youtu.be/hr60H-Go8ug
 - **Repositorio:** https://github.com/chrx3/minuta-facilito
 - **Contexto:** hackathon de AWS de Código Facilito, Reto 5 «Productividad laboral» (entrega: 14 de diciembre de 2026). Región AWS: `us-east-2`. Todo el código se escribió durante el hackathon (primer commit: 12 de diciembre de 2026).
 
@@ -30,7 +30,7 @@ Las reuniones de trabajo generan acuerdos, pero esos acuerdos suelen quedarse en
 ## Demo
 
 - Aplicación desplegada: https://main.d32v0mfvwuzke0.amplifyapp.com
-- Video (máximo 5 minutos): _pendiente de publicar_
+- Video (4:12): https://youtu.be/hr60H-Go8ug
 - Guion del video: [`docs/guion-video.md`](docs/guion-video.md) · Resumen del proyecto: [`docs/pitch.md`](docs/pitch.md)
 - **Cuenta demo:** en la pantalla de login, el botón **«Entrar con la cuenta demo»** entra con una cuenta compartida que ya tiene datos de prueba. Es pública —cualquiera puede entrar y ver lo que hay en ella—, así que no grabes ni subas nada privado ahí. Para tus propias reuniones, crea tu cuenta con el formulario de login.
 

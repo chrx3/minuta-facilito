@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
 import { CalendarDays, ChevronLeft, ChevronRight, Mic, Trash2 } from 'lucide-react'
-import { motion } from 'motion/react'
+import { AnimatePresence, motion } from 'motion/react'
 import { client, type Meeting, type Project } from '../lib/client'
 import { formatDateTime } from '../lib/format'
-import { deleteBlocker, deleteMeeting } from '../lib/meetings'
+import { deleteBlocker, hiddenMeetingIds, scheduleDelete, usePendingDeletes } from '../lib/meetings'
 import { useRecording } from '../lib/recording'
 import { itemVariants } from '../lib/motion'
 import { RecorderPanel } from './RecorderPanel'
@@ -23,6 +23,8 @@ export function ProjectView({ projectId, onOpenMeeting, onBack }: {
   const [meetingsLoaded, setMeetingsLoaded] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
+  const hidden = hiddenMeetingIds(usePendingDeletes())
+  const visibleMeetings = meetings.filter((m) => !hidden.has(m.id))
 
   useEffect(() => {
     const onError = () => setLoadError('Revisa tu conexión e inténtalo de nuevo.')
@@ -58,7 +60,7 @@ export function ProjectView({ projectId, onOpenMeeting, onBack }: {
         </div>
 
         <div className="section-head project-meetings-head">
-          <h3 className="section-title">Reuniones{meetingsLoaded && meetings.length > 0 && <span className="count num">{meetings.length}</span>}</h3>
+          <h3 className="section-title">Reuniones{meetingsLoaded && visibleMeetings.length > 0 && <span className="count num">{visibleMeetings.length}</span>}</h3>
         </div>
 
         <div className="project-meetings">
@@ -74,17 +76,26 @@ export function ProjectView({ projectId, onOpenMeeting, onBack }: {
                 </div>
               ))}
             </SkeletonGroup>
-          ) : meetings.length === 0 ? (
+          ) : visibleMeetings.length === 0 ? (
           <EmptyState icon={Mic} title="Aún no hay reuniones en este proyecto">
             Graba tu primera reunión con el panel de grabación, o sube un audio o video. Generamos la minuta y las tareas por ti.
           </EmptyState>
         ) : (
           <ul className="list">
-            {meetings.map((m, index) => (
-              <motion.li key={m.id} custom={index} variants={itemVariants} initial="initial" animate="animate">
-                <MeetingRow meeting={m} onOpen={() => onOpenMeeting(m.id)} />
-              </motion.li>
-            ))}
+            <AnimatePresence initial={false}>
+              {visibleMeetings.map((m, index) => (
+                <motion.li
+                  key={m.id}
+                  custom={index}
+                  variants={itemVariants}
+                  initial="initial"
+                  animate="animate"
+                  exit={{ opacity: 0, height: 0, transition: { duration: 0.18 } }}
+                >
+                  <MeetingRow meeting={m} onOpen={() => onOpenMeeting(m.id)} />
+                </motion.li>
+              ))}
+            </AnimatePresence>
           </ul>
         )}
         </div>
@@ -95,21 +106,12 @@ export function ProjectView({ projectId, onOpenMeeting, onBack }: {
 
 function MeetingRow({ meeting, onOpen }: { meeting: Meeting; onOpen: () => void }) {
   const recording = useRecording()
-  const [confirming, setConfirming] = useState(false)
   const [blocker, setBlocker] = useState<string | null>(null)
-  const [deleting, setDeleting] = useState(false)
-  const [error, setError] = useState('')
 
-  async function confirmDelete() {
-    setDeleting(true)
-    setError('')
-    try {
-      await deleteMeeting(meeting.id)
-    } catch (err) {
-      console.error('Meeting delete failed', err)
-      setError('No pudimos eliminarla. Inténtalo de nuevo.')
-      setDeleting(false)
-    }
+  function requestDelete() {
+    const reason = deleteBlocker(meeting, recording.phase === 'idle' ? null : recording.meetingId)
+    if (reason) setBlocker(reason)
+    else scheduleDelete(meeting)
   }
 
   return (
@@ -126,36 +128,17 @@ function MeetingRow({ meeting, onOpen }: { meeting: Meeting; onOpen: () => void 
         </button>
         <button
           className="icon-btn meeting-delete"
-          onClick={() => {
-            setBlocker(deleteBlocker(meeting, recording.phase === 'idle' ? null : recording.meetingId))
-            setConfirming((open) => !open)
-            setError('')
-          }}
+          onClick={requestDelete}
           aria-label={`Eliminar la reunión ${meeting.title}`}
-          aria-expanded={confirming}
           title="Eliminar reunión"
         >
           <Trash2 className="icon" size={16} aria-hidden="true" />
         </button>
       </div>
-      {confirming && (
-        <div className="meeting-confirm" role="group" aria-label={`Confirmar que quieres eliminar ${meeting.title}`}>
-          {blocker ? (
-            <>
-              <span className="hint">{blocker}</span>
-              <button className="small" onClick={() => setConfirming(false)}>Entendido</button>
-            </>
-          ) : (
-            <>
-              <span className="hint">
-                {error || 'Se borran la minuta, la transcripción y el audio. Las tareas que ya aceptaste siguen en tu tablero.'}
-              </span>
-              <button className="small btn-danger-solid" onClick={confirmDelete} disabled={deleting}>
-                {deleting ? 'Eliminando…' : 'Sí, eliminar'}
-              </button>
-              <button className="small" onClick={() => setConfirming(false)} disabled={deleting}>Cancelar</button>
-            </>
-          )}
+      {blocker && (
+        <div className="meeting-confirm" role="status">
+          <span className="hint">{blocker}</span>
+          <button className="small" onClick={() => setBlocker(null)}>Entendido</button>
         </div>
       )}
     </>

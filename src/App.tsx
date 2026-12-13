@@ -5,6 +5,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { viewVariants } from './lib/motion'
 import { onRecordingFinished } from './lib/recording'
 import { RecordingBar } from './components/RecordingBar'
+import { DeleteToasts } from './components/DeleteToasts'
 import { initialOf } from './lib/format'
 import { AppNav, type NavItem } from './components/AppNav'
 import { LoginScreen } from './components/LoginScreen'
@@ -104,6 +105,7 @@ export default function App() {
         hiddenOn={route.name === 'record' ? 'record' : route.name === 'project' ? route.projectId : route.name === 'meeting' ? route.meetingId : null}
         onOpen={(projectId, meetingId) => setRoute({ name: 'meeting', projectId, meetingId })}
       />
+      <DeleteToasts />
       <main className="content" ref={mainRef} tabIndex={-1}>
         <AnimatePresence mode="wait" initial={false}>
           <motion.div key={viewKey} variants={viewVariants} initial="initial" animate="animate" exit="exit">

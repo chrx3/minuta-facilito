@@ -191,7 +191,7 @@ export const handler = async (input: Input) => {
     await client.models.Meeting.update({
       id: input.meetingId,
       status: 'ERROR',
-      errorMessage: 'No pudimos procesar la reunión. Intenta grabarla de nuevo.',
+      errorMessage: 'No pudimos generar la minuta de esta reunión.',
     });
     return { ok: false };
   }

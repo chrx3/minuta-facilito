@@ -1,7 +1,7 @@
 import { defineStorage } from '@aws-amplify/backend';
 
 // Each user writes audio chunks only under their own Cognito identity folder:
-// meetings/{identityId}/{meetingId}/{chunkIndex}-{mic|sys}.wav
+// meetings/{identityId}/{meetingId}/{startMs}-{mic|sys}.wav
 export const storage = defineStorage({
   name: 'minutaAudio',
   access: (allow) => ({

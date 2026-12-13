@@ -42,7 +42,7 @@ function DemoLogin() {
 const FLOW = [
   { icon: Mic, label: 'Grabas la reunión' },
   { icon: FileText, label: 'Recibes la minuta' },
-  { icon: ListChecks, label: 'Las tareas llegan a tu tablero' },
+  { icon: ListChecks, label: 'Apruebas las tareas propuestas' },
   { icon: Bot, label: 'Tus agentes las avanzan' },
 ]
 

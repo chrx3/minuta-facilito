@@ -8,6 +8,7 @@ import { chatAgent } from '../functions/chat-agent/resource';
 import { transcribeVoice } from '../functions/transcribe-voice/resource';
 import { liveTranscribe } from '../functions/live-transcribe/resource';
 import { transcribeChunk } from '../functions/transcribe-chunk/resource';
+import { demoReset } from '../functions/demo-reset/resource';
 
 const schema = a.schema({
   Project: a
@@ -16,6 +17,8 @@ const schema = a.schema({
       description: a.string(),
       meetings: a.hasMany('Meeting', 'projectId'),
       tasks: a.hasMany('Task', 'projectId'),
+      // Explicit so the demo reset (IAM) can create sample projects on behalf of the demo account.
+      owner: a.string(),
     })
     .authorization((allow) => [allow.owner()]),
 
@@ -32,6 +35,8 @@ const schema = a.schema({
       transcript: a.json(),
       errorMessage: a.string(),
       tasks: a.hasMany('Task', 'meetingId'),
+      // Explicit so the demo reset (IAM) can create sample meetings on behalf of the demo account.
+      owner: a.string(),
     })
     .authorization((allow) => [allow.owner()]),
 
@@ -165,6 +170,7 @@ const schema = a.schema({
   allow.resource(transcribeVoice),
   allow.resource(liveTranscribe),
   allow.resource(transcribeChunk).to(['query']),
+  allow.resource(demoReset),
 ]);
 
 export type Schema = ClientSchema<typeof schema>;

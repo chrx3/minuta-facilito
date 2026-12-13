@@ -2,7 +2,7 @@
 
 **Duración objetivo: 4:25. Límite duro de la hackathon: 5:00; pasarse descalifica.** Cronometra el ensayo completo. Si te pasas, recorta primero las pausas de la demo, no el cierre.
 
-**Cómo se graba:** screencast con la herramienta de grabación de Atic y tu voz. Conviene grabar **por bloques** (una toma por sección de abajo) y unirlas después. Así un error solo obliga a repetir ese bloque.
+**Cómo se graba:** screencast con tu herramienta de grabación de pantalla y tu voz. Conviene grabar **por bloques** (una toma por sección de abajo) y unirlas después. Así un error solo obliga a repetir ese bloque.
 
 ## Antes de grabar
 
@@ -42,11 +42,13 @@
 
 ## 0:50–1:30 · Arquitectura (40 s)
 
-**En pantalla:** el diagrama del README, con el cursor recorriendo el flujo. Debe leerse sin esfuerzo: nada de texto pequeño.
+**En pantalla:** los dos diagramas del README («De la reunión a la minuta» y luego «Asistente y agentes»), con el cursor recorriendo el flujo. Deben leerse sin esfuerzo: amplía la página para que no quede texto pequeño.
 
 **Locución:**
 
-> «El navegador detecta cuándo hay voz y sube a Amazon S3 solo los tramos hablados, en bloques que respetan los turnos entre tú y los demás. Step Functions los transcribe en paralelo con Mistral Voxtral en Amazon Bedrock, y gpt-oss-120b, también en Bedrock, redacta la minuta y propone las tareas vía AppSync en DynamoDB, así que todo aparece en vivo. Todo es serverless, en us-east-2: Cognito, Lambda y Amplify. Y para los agentes hay dos puertas: un agente dentro de cada reunión, al que puedes dictarle, y un servidor MCP con token personal para agentes como Claude Code. Los dos usan las mismas herramientas.»
+> «El navegador detecta cuándo hay voz y sube a Amazon S3 solo los tramos hablados, en bloques que respetan los turnos. Cada bloque dispara, por EventBridge, una Lambda que lo transcribe con Mistral Voxtral en Amazon Bedrock: por eso el texto aparece mientras hablas. Al terminar, Step Functions junta todo y gpt-oss-120b, también en Bedrock, redacta la minuta y propone las tareas. Todo llega en vivo por AppSync y DynamoDB. Es serverless, en us-east-2, con Cognito y Amplify. Y para los agentes hay dos puertas: el agente de cada reunión, al que puedes dictarle, y un servidor MCP con token personal para agentes como Claude Code. Los dos usan las mismas herramientas.»
+
+Este bloque es el más denso y el que más pesa para el jurado (uso de AWS): cronométralo al ensayar y, si no entra en 40 s, recorta de la demo, no de aquí.
 
 ## 1:30–1:40 · Ir a grabar (10 s)
 
@@ -63,7 +65,7 @@
 
 **En pantalla:**
 1. Pulsas Grabar y Chrome pregunta qué compartir: eliges la pestaña `voces.html` con «Compartir audio».
-2. Se ven los medidores «Yo» y «Ellos» moviéndose.
+2. Se ven los medidores «Yo» y «Ellos» moviéndose y, en el panel «En vivo», cada turno transcrito a los pocos segundos de decirlo.
 3. Lees tus líneas de Lucía y, al terminar cada una, pulsas Espacio en la pestaña de voces. Puedes dejarla visible en media pantalla o usar el atajo sin mirarla.
 4. Al final, «Terminar y generar minuta» y **corte**.
 
@@ -93,7 +95,7 @@ Lucía nombra a cada persona antes de que hable a propósito: la minuta usa esos
 1. La página de la reunión: arriba la grabación, a la izquierda resumen, decisiones y **tareas propuestas**, a la derecha la transcripción. Haz clic en un turno de Marco: la grabación salta ahí y suena su voz.
 2. Pulsa **«Preguntar a la reunión»**, luego el micrófono, y dicta: *«Cambia la entrega de Sofía al jueves y agrega una tarea para mí: revisar los costos del piloto»*. Revisa el texto y envíalo.
 3. Se ven los pasos del agente y, en la columna izquierda, las propuestas cambian solas con un resaltado violeta.
-4. Cierra el panel, deja marcadas todas y pulsa **«Añadir al tablero»**.
+4. Cierra el panel, deja marcadas todas y pulsa el botón **«Añadir … al tablero»** (muestra cuántas van).
 
 **Locución:**
 

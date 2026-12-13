@@ -64,7 +64,6 @@ winget install Microsoft.VisualStudio.2022.BuildTools --override "--quiet --wait
 # 2. Entra a la app
 git clone <este repositorio>
 cd minuta-facilito\desktop
-git checkout desktop
 
 # 3. Genera la configuración de producción (queda en %APPDATA%\MinutaFacilito\)
 cargo run --release -- import-config C:\ruta\a\amplify_outputs.json

@@ -43,12 +43,13 @@ export function formatClock(totalSeconds: number) {
   return `${mm}:${ss}`
 }
 
-// "45 s", "2 min", "2 min 5 s": a stretch of time said in passing.
+// "45 s", "2 min", "2 min 5 s": a stretch of time said in passing. The spaces do not break, so a number never loses its unit.
 export function formatDuration(totalSeconds: number) {
   const seconds = Math.max(1, totalSeconds)
-  if (seconds < 60) return `${seconds} s`
+  if (seconds < 60) return `${seconds}\u00a0s`
   const rest = seconds % 60
-  return rest ? `${Math.floor(seconds / 60)} min ${rest} s` : `${seconds / 60} min`
+  const minutes = `${Math.floor(seconds / 60)}\u00a0min`
+  return rest ? `${minutes}\u00a0${rest}\u00a0s` : minutes
 }
 
 export function formatDateTime(iso: string) {

@@ -14,7 +14,7 @@ export function RecordingBar({ hiddenOn, onOpen }: { hiddenOn: string | null; on
   const micLost = !busy && recording.micLost
 
   return (
-    <div className="recording-bar" role="status">
+    <div className={micLost ? 'recording-bar is-mic-lost' : 'recording-bar'} role="status">
       <span className="rec-badge">
         {busy ? (
           <LoaderCircle className="icon spin" size={14} aria-hidden="true" />

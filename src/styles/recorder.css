@@ -5,6 +5,7 @@
 .rec-notices { display: flex; flex-direction: column; gap: 8px; }
 .meeting > .rec-notices { margin-bottom: 16px; }
 .rec-notices .callout { margin: 0; }
+.card div.callout { color: var(--muted); }
 /* A callout with a button: the text takes the room, the button sits at the end and drops below on narrow screens */
 .callout-action { flex-wrap: wrap; align-items: center; }
 .callout-action > span { flex: 1 1 220px; }
@@ -127,7 +128,7 @@
 .recording-bar .rec-timer { font-size: 1rem; font-weight: 650; letter-spacing: 0; }
 .recording-bar-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 0.875rem; }
 .recording-bar-actions { display: flex; gap: 6px; }
-.recording-bar-actions button { border-radius: 999px; padding: 6px 12px; font-size: 0.8125rem; }
+.recording-bar-actions button { border-radius: 999px; padding: 6px 12px; font-size: 0.8125rem; white-space: nowrap; }
 .recording-bar .btn-stop { align-self: auto; }
 .shell:has(.recording-bar) .content { padding-bottom: 96px; }
 .shell:has(.recording-bar) .chat-dock { bottom: 84px; }
@@ -139,7 +140,10 @@
 }
 @media (max-width: 560px) {
   .recording-bar-title { display: none; }
-  .recording-bar { justify-content: space-between; }
+  .recording-bar { justify-content: space-between; gap: 8px; }
+  /* Everything must fit on one line of a phone: the buttons keep their words and drop their icons */
+  .recording-bar-actions .icon { display: none; }
+  .recording-bar.is-mic-lost .rec-timer { display: none; }
 }
 
 /* Touch screens: controls a thumb can hit, and text fields at 16px (iOS zooms the page into smaller ones) */

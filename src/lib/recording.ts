@@ -320,7 +320,7 @@ function startBackground() {
       pausedNotice: !lostMs
         ? ''
         : lostWhileAway
-          ? `El sistema pausó el micrófono mientras la app estuvo en segundo plano: no se grabaron unos ${lostFor}. Para no perder nada, deja esta pantalla abierta mientras grabas.`
+          ? `El micrófono se pausó mientras la app estuvo en segundo plano: no se grabaron unos ${lostFor}. Para no perder nada, deja esta pantalla abierta mientras grabas.`
           : `La grabación se interrumpió unos ${lostFor}. Lo que se dijo en ese momento no quedó grabado.`,
     })
   }

@@ -11,6 +11,7 @@ import { liveTurns, useLiveSegments } from './useLiveSegments'
 import { MeetingPlayerBar, MeetingTranscript } from './MeetingPlayer'
 import { useMeetingPlayer, type Transcript } from './useMeetingPlayer'
 import { ProposedTasks } from './ProposedTasks'
+import { MeetingActions } from './MeetingActions'
 import { RecordingNotices } from './RecordingNotices'
 import { processInterruptedMeeting, stopRecording, useRecording } from '../lib/recording'
 import { formatClock } from '../lib/format'
@@ -132,7 +133,7 @@ function MeetingDetail({ meeting, projectName, tasks, onBack, onOpenBoard }: {
   const agentDrawerRef = useRef<HTMLElement>(null)
 
   const transcript = parseJson<Transcript>(meeting.transcript, {})
-  const decisions = (meeting.decisions ?? []).filter(Boolean)
+  const decisions = (meeting.decisions ?? []).filter((d): d is string => Boolean(d))
   const done = meeting.status === 'DONE'
   const meetingDate = meeting.startedAt ?? meeting.createdAt
   const player = useMeetingPlayer({ meetingId: meeting.id, meetingDate, transcript, status: meeting.status })
@@ -216,17 +217,20 @@ function MeetingDetail({ meeting, projectName, tasks, onBack, onOpenBoard }: {
           </p>
         </div>
         {done && (
-          <button
-            ref={agentTriggerRef}
-            type="button"
-            className="meeting-agent-open"
-            aria-expanded={agentOpen}
-            aria-controls="meeting-agent-drawer"
-            onClick={() => (agentOpen ? closeAgent() : setAgentOpen(true))}
-          >
-            <Bot className="icon" size={17} aria-hidden="true" />
-            Preguntar a la reunión
-          </button>
+          <div className="meeting-head-actions">
+            <MeetingActions meeting={meeting} projectName={projectName} decisions={decisions} tasks={tasks} transcript={transcript} />
+            <button
+              ref={agentTriggerRef}
+              type="button"
+              className="meeting-agent-open"
+              aria-expanded={agentOpen}
+              aria-controls="meeting-agent-drawer"
+              onClick={() => (agentOpen ? closeAgent() : setAgentOpen(true))}
+            >
+              <Bot className="icon" size={17} aria-hidden="true" />
+              Preguntar a la reunión
+            </button>
+          </div>
         )}
       </div>
 

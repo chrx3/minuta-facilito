@@ -21,6 +21,7 @@ import { chatAgent } from './functions/chat-agent/resource';
 import { transcribeVoice } from './functions/transcribe-voice/resource';
 import { liveTranscribe } from './functions/live-transcribe/resource';
 import { demoReset } from './functions/demo-reset/resource';
+import { speakMeeting } from './functions/speak-meeting/resource';
 import { SUMMARY_MODEL_ID, TRANSCRIBE_MODEL_ID } from './functions/shared/models';
 
 const backend = defineBackend({
@@ -37,6 +38,7 @@ const backend = defineBackend({
   transcribeVoice,
   liveTranscribe,
   demoReset,
+  speakMeeting,
 });
 
 const startFn = backend.startProcessing.resources.lambda;
@@ -47,7 +49,11 @@ const bucket = backend.storage.resources.bucket;
 
 // Raw meeting audio is only needed until the minuta is generated.
 backend.storage.resources.cfnResources.cfnBucket.lifecycleConfiguration = {
-  rules: [{ id: 'expire-meeting-audio', status: 'Enabled', prefix: 'meetings/', expirationInDays: 7 }],
+  rules: [
+    { id: 'expire-meeting-audio', status: 'Enabled', prefix: 'meetings/', expirationInDays: 7 },
+    // Minutas read aloud are only a cache: a later request synthesizes them again.
+    { id: 'expire-minuta-speech', status: 'Enabled', prefix: 'tts/', expirationInDays: 30 },
+  ],
 };
 
 // --- Bedrock permissions (least privilege: only the two models we call) ---
@@ -207,3 +213,15 @@ new events.Rule(demoStack, 'DemoAccountRestore', {
   schedule: events.Schedule.rate(Duration.minutes(10)),
   targets: [new eventTargets.LambdaFunction(demoFn, { retryAttempts: 0 })],
 });
+
+// --- Listening to a minuta: Amazon Polly, with each synthesized text kept in the audio bucket ---
+const speakFn = backend.speakMeeting.resources.lambda;
+speakFn.addToRolePolicy(new iam.PolicyStatement({ actions: ['polly:SynthesizeSpeech'], resources: ['*'] }));
+speakFn.addToRolePolicy(
+  new iam.PolicyStatement({ actions: ['s3:GetObject', 's3:PutObject'], resources: [bucket.arnForObjects('tts/*')] }),
+);
+// Without ListBucket a missing cached file reads as AccessDenied instead of NoSuchKey.
+speakFn.addToRolePolicy(
+  new iam.PolicyStatement({ actions: ['s3:ListBucket'], resources: [bucket.bucketArn], conditions: { StringLike: { 's3:prefix': ['tts/*'] } } }),
+);
+backend.speakMeeting.addEnvironment('AUDIO_BUCKET', bucket.bucketName);

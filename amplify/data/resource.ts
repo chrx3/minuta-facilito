@@ -9,6 +9,7 @@ import { transcribeVoice } from '../functions/transcribe-voice/resource';
 import { liveTranscribe } from '../functions/live-transcribe/resource';
 import { transcribeChunk } from '../functions/transcribe-chunk/resource';
 import { demoReset } from '../functions/demo-reset/resource';
+import { speakMeeting } from '../functions/speak-meeting/resource';
 
 const schema = a.schema({
   Project: a
@@ -153,6 +154,14 @@ const schema = a.schema({
     .secondaryIndexes((index) => [index('meetingId').sortKeys(['startMs'])])
     .authorization((allow) => [allow.owner().to(['read'])]),
 
+  // Reads a finished minuta aloud with Amazon Polly; returns the MP3 as base64.
+  speakMeeting: a
+    .mutation()
+    .arguments({ meetingId: a.id().required() })
+    .returns(a.customType({ ok: a.boolean().required(), audio: a.string(), error: a.string() }))
+    .handler(a.handler.function(speakMeeting))
+    .authorization((allow) => [allow.authenticated()]),
+
   processMeeting: a
     .mutation()
     // timeZone: where the user is, so relative dates in the minuta ("mañana") count from their day, not from UTC's.
@@ -171,6 +180,7 @@ const schema = a.schema({
   allow.resource(liveTranscribe),
   allow.resource(transcribeChunk).to(['query']),
   allow.resource(demoReset),
+  allow.resource(speakMeeting).to(['query']),
 ]);
 
 export type Schema = ClientSchema<typeof schema>;

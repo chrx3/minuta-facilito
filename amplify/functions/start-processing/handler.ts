@@ -19,6 +19,8 @@ const AUDIO_BUCKET = process.env.AUDIO_BUCKET!;
 // The pipeline gives up after 15 minutes. A meeting still marked as processing well after that was left behind
 // (the pipeline ran out of time before it could record the failure), so it may be started again.
 const STUCK_AFTER_MS = 20 * 60_000;
+// Each retry transcribes the whole meeting again, so a meeting that keeps failing is not retried forever.
+const MAX_RETRIES = 3;
 
 type Args = { meetingId: string; identityId: string };
 type Result = { ok: boolean; error?: string };
@@ -84,26 +86,31 @@ async function startProcessing(event: AppSyncResolverEvent<Args>): Promise<Resul
   }
   if (chunks.length > MAX_CHUNKS_PER_MEETING) return { ok: false, error: 'La reunión supera los 60 minutos permitidos' };
 
-  // Step Functions refuses a second execution with the same name, so two calls racing for the same meeting
-  // (a double click on "Terminar") start the pipeline once. Only a retry after an error gets a new name.
-  const attempt = meeting.status === 'RECORDING' ? 'first' : Date.parse(meeting.updatedAt);
-  const executionName = `${meetingId.replace(/[^\w-]/g, '_').slice(0, 60)}-${attempt}`;
-  try {
-    await sfn.send(
-      new StartExecutionCommand({
-        stateMachineArn: process.env.PIPELINE_ARN!,
-        name: executionName,
-        input: JSON.stringify({
-          meetingId,
-          owner: storedOwner,
-          meetingDate: (meeting.startedAt ?? meeting.createdAt).slice(0, 10),
-          chunks,
-        }),
-      }),
-    );
-  } catch (error) {
-    if (!(error instanceof ExecutionAlreadyExists)) throw error;
-    return { ok: true };
+  // Step Functions answers a second start with the same name and input as the first while it runs, and refuses
+  // the name once that execution is over. So two calls racing for the same meeting (a double click on "Terminar")
+  // start the pipeline once, and the retry names double as a counter that needs no extra field in the meeting.
+  const baseName = meetingId.replace(/[^\w-]/g, '_').slice(0, 60);
+  const firstRun = meeting.status === 'RECORDING';
+  const names = firstRun ? [`${baseName}-first`] : Array.from({ length: MAX_RETRIES }, (_, i) => `${baseName}-retry-${i + 1}`);
+  const input = JSON.stringify({
+    meetingId,
+    owner: storedOwner,
+    meetingDate: (meeting.startedAt ?? meeting.createdAt).slice(0, 10),
+    chunks,
+  });
+  let started = false;
+  for (const name of names) {
+    try {
+      await sfn.send(new StartExecutionCommand({ stateMachineArn: process.env.PIPELINE_ARN!, name, input }));
+      started = true;
+      break;
+    } catch (error) {
+      if (!(error instanceof ExecutionAlreadyExists)) throw error;
+    }
+  }
+  if (!started) {
+    // The first run already happened: nothing to start. Every retry was used: the meeting has to be recorded again.
+    return firstRun ? { ok: true } : { ok: false, error: 'Ya reintentamos esta reunión varias veces. Grábala de nuevo.' };
   }
   const { errors: updateErrors } = await client.models.Meeting.update({ id: meetingId, status: 'PROCESSING', errorMessage: null });
   if (updateErrors) console.error('Meeting.update failed', JSON.stringify(updateErrors));

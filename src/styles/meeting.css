@@ -75,6 +75,7 @@
 .player-head h3 { margin: 0; }
 .speaker-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 0.8125rem; }
 .speaker-legend > span { display: inline-flex; align-items: center; gap: 6px; }
+.player-note { flex-basis: 100%; }
 
 .speaker-chip {
   display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 0.75rem; font-weight: 650; line-height: 1.5;

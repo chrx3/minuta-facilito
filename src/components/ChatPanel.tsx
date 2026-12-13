@@ -8,6 +8,11 @@ import { VoiceButton } from './VoiceButton'
 
 export type ChatState = { hasMessages: boolean; waiting: boolean }
 
+// The assistant answers within two minutes or marks its reply as failed. A reply still pending after this was lost,
+// and must not keep the conversation waiting forever.
+const REPLY_TIMEOUT_MS = 3 * 60_000
+const SEND_FAILED = 'No pudimos enviar el mensaje. Revisa tu conexión e inténtalo de nuevo.'
+
 /**
  * A conversation with the assistant: the live message log, suggestions while it is empty, and the input with dictation.
  * `meetingId` tells the agent which meeting the user is looking at. `contained` keeps the log scrolling inside the panel.
@@ -25,6 +30,7 @@ export function ChatPanel({ conversationId, meetingId, suggestions, placeholder,
   const [text, setText] = useState('')
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [now, setNow] = useState(() => Date.now())
   const logRef = useRef<HTMLDivElement>(null)
   const endRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
@@ -32,6 +38,7 @@ export function ChatPanel({ conversationId, meetingId, suggestions, placeholder,
   useEffect(() => {
     const sub = client.models.ChatMessage.observeQuery({ filter: { conversationId: { eq: conversationId } } }).subscribe({
       next: ({ items }) => setMessages([...items].sort((a, b) => a.createdAt.localeCompare(b.createdAt))),
+      error: () => setError('No pudimos cargar la conversación. Revisa tu conexión y vuelve a abrir esta pantalla.'),
     })
     return () => sub.unsubscribe()
   }, [conversationId])
@@ -45,25 +52,34 @@ export function ChatPanel({ conversationId, meetingId, suggestions, placeholder,
     }
   }, [messages, contained])
 
-  const waiting = messages.some((m) => m.status === 'PENDING')
+  const isLost = (m: ChatMessage) => m.status === 'PENDING' && now - Date.parse(m.createdAt) > REPLY_TIMEOUT_MS
+  const waiting = messages.some((m) => m.status === 'PENDING' && !isLost(m))
+
+  useEffect(() => {
+    if (!waiting) return
+    const timer = setInterval(() => setNow(Date.now()), 15_000)
+    return () => clearInterval(timer)
+  }, [waiting])
 
   async function send(question: string) {
     const trimmed = question.trim()
     if (!trimmed || sending || waiting) return
     setSending(true)
     setError(null)
-    const { data, errors } = await client.mutations.sendChatMessage({
-      conversationId,
-      text: trimmed,
-      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-      meetingId,
-    })
-    setSending(false)
-    if (errors || !data?.ok) {
-      setError(data?.error ?? 'No pudimos enviar el mensaje. Revisa tu conexión e inténtalo de nuevo.')
-      return
+    try {
+      const { data, errors } = await client.mutations.sendChatMessage({
+        conversationId,
+        text: trimmed,
+        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        meetingId,
+      })
+      if (errors || !data?.ok) setError(data?.error ?? SEND_FAILED)
+      else setText('')
+    } catch {
+      setError(SEND_FAILED)
+    } finally {
+      setSending(false)
     }
-    setText('')
   }
 
   function onSubmit(e: FormEvent) {
@@ -105,20 +121,23 @@ export function ChatPanel({ conversationId, meetingId, suggestions, placeholder,
           </div>
         )}
         <AnimatePresence initial={false}>
-          {messages.map((m) => (
+          {messages.map((m) => {
+            const lost = isLost(m)
+            const pending = m.status === 'PENDING' && !lost
+            return (
             <motion.div
               key={m.id}
               layout="position"
               variants={itemVariants}
               initial="initial"
               animate="animate"
-              className={`bubble ${m.role === 'USER' ? 'from-user' : 'from-assistant'}${m.status === 'ERROR' ? ' failed' : ''}`}
+              className={`bubble ${m.role === 'USER' ? 'from-user' : 'from-assistant'}${m.status === 'ERROR' || lost ? ' failed' : ''}`}
             >
               {m.role === 'ASSISTANT' && (m.steps ?? []).length > 0 && (
                 <ul className="steps">
                   {(m.steps ?? []).map((step, i) => (
                     <li key={i}>
-                      {m.status === 'PENDING' && i === (m.steps ?? []).length - 1 ? (
+                      {pending && i === (m.steps ?? []).length - 1 ? (
                         <LoaderCircle className="icon spin" size={13} aria-hidden="true" />
                       ) : (
                         <Check className="icon" size={13} aria-hidden="true" />
@@ -128,7 +147,9 @@ export function ChatPanel({ conversationId, meetingId, suggestions, placeholder,
                   ))}
                 </ul>
               )}
-              {m.status === 'PENDING' ? (
+              {lost ? (
+                <p>No pude responder esta vez. Vuelve a enviar tu pregunta.</p>
+              ) : pending ? (
                 (m.steps ?? []).length === 0 && <span className="thinking"><LoaderCircle className="icon spin" size={14} aria-hidden="true" />Pensando…</span>
               ) : m.role === 'ASSISTANT' ? (
                 <Markdown text={m.content ?? ''} />
@@ -136,7 +157,8 @@ export function ChatPanel({ conversationId, meetingId, suggestions, placeholder,
                 <p>{m.content}</p>
               )}
             </motion.div>
-          ))}
+            )
+          })}
         </AnimatePresence>
         <div ref={endRef} />
       </div>

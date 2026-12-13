@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import { AudioLines, Bot, CalendarDays, ChevronLeft, CircleCheck, FileQuestion, FileText, FolderKanban, Gavel, LoaderCircle, Mic, Square, Timer, TriangleAlert, X } from 'lucide-react'
+import { AudioLines, Bot, CalendarDays, ChevronLeft, CircleCheck, FileQuestion, FileText, FolderKanban, Gavel, LoaderCircle, Mic, Square, Timer, X } from 'lucide-react'
 import { motion } from 'motion/react'
 import { client, type Meeting, type Task } from '../lib/client'
 import { formatDateTime } from '../lib/format'
 import { itemVariants } from '../lib/motion'
 import { ChatPanel } from './ChatPanel'
 import { LiveTranscript } from './LiveTranscript'
+import { MeetingRetry } from './MeetingRetry'
 import { liveTurns, useLiveSegments } from './useLiveSegments'
 import { MeetingPlayerBar, MeetingTranscript } from './MeetingPlayer'
 import { useMeetingPlayer, type Transcript } from './useMeetingPlayer'
@@ -33,6 +34,9 @@ const MEETING_SUGGESTIONS = [
   'Resume las decisiones en tres puntos',
   'Asigna las propuestas sin responsable a mí',
 ]
+
+// The pipeline gives up after 15 minutes: a meeting still processing well past that was left behind.
+const STUCK_AFTER_MS = 21 * 60_000
 
 const FOCUSABLE = 'button:not(:disabled), textarea:not(:disabled), input:not(:disabled), select:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])'
 
@@ -132,10 +136,21 @@ function MeetingDetail({ meeting, projectName, tasks, onBack, onOpenBoard }: {
   const meetingDate = meeting.startedAt ?? meeting.createdAt
   const player = useMeetingPlayer({ meetingId: meeting.id, meetingDate, transcript, status: meeting.status })
   const showRecording = meeting.status !== 'RECORDING'
+  const failed = meeting.status === 'ERROR'
+  const processing = meeting.status === 'PROCESSING'
   // Until the minuta is ready, the transcript column follows the segments transcribed live
   // (also when the meeting is being recorded on another device, such as the desktop app).
-  const live = meeting.status === 'RECORDING' || meeting.status === 'PROCESSING'
+  // A meeting whose minuta failed keeps that draft: it is all the transcript there is.
+  const live = meeting.status === 'RECORDING' || processing || failed
   const segments = useLiveSegments(live ? meeting.id : null)
+
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (!processing) return
+    const timer = setInterval(() => setNow(Date.now()), 30_000)
+    return () => clearInterval(timer)
+  }, [processing])
+  const stuck = processing && now - Date.parse(meeting.updatedAt) > STUCK_AFTER_MS
 
   function closeAgent() {
     agentTriggerRef.current?.focus({ preventScroll: true })
@@ -213,7 +228,7 @@ function MeetingDetail({ meeting, projectName, tasks, onBack, onOpenBoard }: {
         )}
       </div>
 
-      {meeting.status === 'PROCESSING' && (
+      {processing && !stuck && (
         <div className="card processing" role="status">
           <LoaderCircle className="icon spin" size={22} aria-hidden="true" />
           <div>
@@ -224,12 +239,8 @@ function MeetingDetail({ meeting, projectName, tasks, onBack, onOpenBoard }: {
         </div>
       )}
       {meeting.status === 'RECORDING' && <RecordingStatus meetingId={meeting.id} />}
-      {meeting.status === 'ERROR' && (
-        <div className="card error meeting-error" role="alert">
-          <TriangleAlert className="icon" size={20} aria-hidden="true" />
-          <span>{meeting.errorMessage ?? 'Hubo un error al procesar la reunión.'}</span>
-        </div>
-      )}
+      {stuck && <MeetingRetry meetingId={meeting.id} message="La minuta está tardando más de lo normal." />}
+      {failed && <MeetingRetry meetingId={meeting.id} message={meeting.errorMessage ?? 'Hubo un error al procesar la reunión.'} />}
 
       {showRecording && <MeetingPlayerBar player={player} />}
 
@@ -237,10 +248,13 @@ function MeetingDetail({ meeting, projectName, tasks, onBack, onOpenBoard }: {
         <div className="meeting-layout is-single">
           <section className="card meeting-transcript meeting-live" aria-labelledby="meeting-live-title">
             <div className="player-head">
-              <h3 id="meeting-live-title"><AudioLines className="icon" size={18} aria-hidden="true" />Transcripción en vivo</h3>
-              <p className="meta">Borrador: la versión final llega con la minuta.</p>
+              <h3 id="meeting-live-title"><AudioLines className="icon" size={18} aria-hidden="true" />{failed ? 'Transcripción' : 'Transcripción en vivo'}</h3>
+              <p className="meta">{failed ? 'Borrador transcrito durante la grabación.' : 'Borrador: la versión final llega con la minuta.'}</p>
             </div>
-            <LiveTranscript turns={liveTurns(segments)} empty="Los turnos aparecen aquí a medida que se transcriben." />
+            <LiveTranscript
+              turns={liveTurns(segments)}
+              empty={failed ? 'No hay transcripción de esta reunión.' : 'Los turnos aparecen aquí a medida que se transcriben.'}
+            />
           </section>
         </div>
       ) : (
@@ -275,7 +289,7 @@ function MeetingDetail({ meeting, projectName, tasks, onBack, onOpenBoard }: {
             )}
           </div>
 
-          {showRecording && <MeetingTranscript player={player} />}
+          {showRecording && <MeetingTranscript player={player} raw={transcript.raw} />}
         </div>
       )}
 

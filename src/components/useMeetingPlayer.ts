@@ -6,6 +6,8 @@ import type { Track } from '../lib/audio'
 export type Transcript = {
   speakers?: { label: string; probableName: string | null }[]
   turns?: { time: string; speaker: string; text: string }[]
+  /** A long meeting: the turns are the automatic transcription as it came, by track, not rewritten for the minuta. */
+  raw?: boolean
 }
 
 type Block = { path: string; startMs: number; endMs: number; track: Track }

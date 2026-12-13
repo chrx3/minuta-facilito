@@ -92,6 +92,14 @@
 .processing .indeterminate { left: 20px; right: 20px; bottom: 12px; background: var(--accent-soft-strong); }
 .meeting-error { display: flex; gap: 12px; align-items: flex-start; margin-bottom: 16px; color: var(--danger); }
 .meeting-error .icon { flex: none; margin-top: 1px; }
+.meeting-error-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.meeting-error .hint { color: var(--text); opacity: 0.75; }
+.meeting-error > button { flex: none; align-self: center; }
+.meeting-error > button .icon { margin-top: 0; }
+@media (max-width: 560px) {
+  .meeting-error { flex-wrap: wrap; }
+  .meeting-error > button { flex: 1 1 100%; }
+}
 
 /* Accordion (transcript): grid-rows transition, no height measuring */
 .transcript { padding: 0; }

@@ -27,7 +27,7 @@ function mobileAdvice() {
     continues: 'Si cambias de app, la grabación sigue y la transcripción se pone al día cuando vuelves.',
     unreliable: `${stay}: si sales, el sistema puede pausar el micrófono.`,
     stops: `${stay}: en iPhone y iPad el micrófono se pausa si cambias de app o bloqueas la pantalla, y se retoma al volver.`,
-    'stops-installed': `${stay}: la app instalada en iPhone y iPad pausa el micrófono si cambias de app o bloqueas la pantalla, y lo retoma al volver. Si necesitas salir mientras grabas, abre Minuta Facilito en Safari.`,
+    'stops-installed': `${stay}: en la app instalada en iPhone y iPad el micrófono se pausa si cambias de app o bloqueas la pantalla, y se retoma al volver. Si necesitas salir mientras grabas, usa Minuta Facilito desde Safari, donde suele seguir grabando.`,
   }
   return `Ideal para reuniones presenciales: el teléfono capta a todos. ${advice[backgroundCapture()]}`
 }

@@ -1,0 +1,14 @@
+{
+  "name": "Minuta Facilito",
+  "short_name": "Minuta",
+  "description": "Graba tus reuniones y recibe la minuta con las tareas listas para tu tablero.",
+  "lang": "es",
+  "start_url": "/",
+  "theme_color": "#0f7b6c",
+  "background_color": "#f2f6f5",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

@@ -323,7 +323,7 @@ function MeetingDetail({ meeting, projectName, tasks, onBack, onOpenBoard }: {
               conversationId={`meeting-${meeting.id}`}
               meetingId={meeting.id}
               suggestions={MEETING_SUGGESTIONS}
-              placeholder="Escribe o dicta… (Enter envía)"
+              placeholder="Escribe o dicta…"
               contained
             />
           </div>

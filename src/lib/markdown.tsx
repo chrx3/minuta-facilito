@@ -27,7 +27,9 @@ export function Markdown({ text }: { text: string }) {
     list = null
   }
 
-  for (const raw of text.split('\n')) {
+  // The model writes non-breaking spaces and hyphens in dates and names: they look cramped and keep a line from wrapping.
+  const plain = text.replace(/[\u00a0\u202f]/g, ' ').replace(/\u2011/g, '-')
+  for (const raw of plain.split('\n')) {
     const line = raw.trim()
     const bullet = line.match(/^[-*•]\s+(.*)$/)
     const numbered = line.match(/^\d+[.)]\s+(.*)$/)

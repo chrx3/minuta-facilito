@@ -16,6 +16,10 @@ const s3 = new S3Client();
 const sfn = new SFNClient();
 const AUDIO_BUCKET = process.env.AUDIO_BUCKET!;
 
+// The pipeline gives up after 15 minutes. A meeting still marked as processing well after that was left behind
+// (the pipeline ran out of time before it could record the failure), so it may be started again.
+const STUCK_AFTER_MS = 20 * 60_000;
+
 type Args = { meetingId: string; identityId: string };
 type Result = { ok: boolean; error?: string };
 
@@ -41,10 +45,13 @@ async function startProcessing(event: AppSyncResolverEvent<Args>): Promise<Resul
   if (errors) console.error('Meeting.get failed', JSON.stringify(errors));
   const ownedByCaller = meeting?.owner === caller.sub || meeting?.owner === storedOwner;
   if (!meeting || !ownedByCaller) return { ok: false, error: 'Reunión no encontrada' };
+  const stuck = meeting.status === 'PROCESSING' && Date.now() - Date.parse(meeting.updatedAt) > STUCK_AFTER_MS;
   // A repeated call (a double click on "Terminar") finds the meeting already on its way.
-  if (meeting.status === 'PROCESSING') return { ok: true };
+  if (meeting.status === 'PROCESSING' && !stuck) return { ok: true };
   // ERROR is accepted too: a meeting whose processing failed can be retried with the audio already uploaded.
-  if (meeting.status !== 'RECORDING' && meeting.status !== 'ERROR') return { ok: false, error: 'La reunión ya fue procesada' };
+  if (meeting.status !== 'RECORDING' && meeting.status !== 'ERROR' && !stuck) {
+    return { ok: false, error: 'La reunión ya fue procesada' };
+  }
 
   const today = new Date().toISOString().slice(0, 10);
   const todays = await collect(

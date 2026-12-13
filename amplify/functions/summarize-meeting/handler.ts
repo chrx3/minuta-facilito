@@ -75,8 +75,12 @@ const SUMMARY_ONLY_SCHEMA = {
   required: ['title', 'summary', 'decisions', 'tasks'],
   properties: SUMMARY_FIELDS,
 };
-// About 25 minutes of dense conversation. Longer raw transcripts skip the clean transcript from the start.
-const FULL_MINUTA_MAX_CHARS = 24_000;
+// About 20 minutes of conversation. Longer raw transcripts skip the clean transcript from the start.
+const FULL_MINUTA_MAX_CHARS = 18_000;
+// The model writes 100 to 180 tokens a second, so a full answer can take close to three minutes. Each call is cut
+// short enough for both to fit in the function's 300 seconds: a slow first call must leave time for the second.
+const FULL_MINUTA_TIMEOUT_MS = 170_000;
+const SUMMARY_ONLY_TIMEOUT_MS = 100_000;
 
 function formatTime(seconds: number) {
   return `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
@@ -172,6 +176,7 @@ async function askMinuta(userText: string, withTranscript: boolean): Promise<Min
         toolChoice: { tool: { name: TOOL_NAME } },
       },
     }),
+    { abortSignal: AbortSignal.timeout(withTranscript ? FULL_MINUTA_TIMEOUT_MS : SUMMARY_ONLY_TIMEOUT_MS) },
   );
   const toolUse = response.output?.message?.content?.find((c) => c.toolUse)?.toolUse;
   const minuta = toolUse ? normalize(toolUse.input) : null;

@@ -1,10 +1,12 @@
+import { useEffect } from 'react'
 import { AlertCircle, Trash2 } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
-import { dismissDeleteNotice, undoDelete, usePendingDeletes } from '../lib/meetings'
+import { dismissDeleteNotice, resumePendingDeletes, undoDelete, usePendingDeletes } from '../lib/meetings'
 
 /** "Reunión eliminada · Deshacer" while a delete waits, and a notice if it fails. Lives above every screen. */
 export function DeleteToasts() {
   const pending = usePendingDeletes()
+  useEffect(() => resumePendingDeletes(), [])
   return (
     <div className="undo-toasts" role="status" aria-live="polite">
       <AnimatePresence initial={false}>

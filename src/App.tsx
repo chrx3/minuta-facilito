@@ -6,6 +6,7 @@ import { viewVariants } from './lib/motion'
 import { onRecordingFinished } from './lib/recording'
 import { RecordingBar } from './components/RecordingBar'
 import { DeleteToasts } from './components/DeleteToasts'
+import { forgetPendingDeletes } from './lib/meetings'
 import { initialOf } from './lib/format'
 import { AppNav, type NavItem } from './components/AppNav'
 import { LoginScreen } from './components/LoginScreen'
@@ -96,7 +97,7 @@ export default function App() {
           </button>
           <span className="avatar" aria-hidden="true">{loginId ? initialOf(loginId) : <User className="icon" size={16} />}</span>
           <span className="user-email">{loginId}</span>
-          <button className="icon-btn" onClick={signOut} aria-label="Salir" title="Salir">
+          <button className="icon-btn" onClick={() => { forgetPendingDeletes(); signOut() }} aria-label="Salir" title="Salir">
             <LogOut className="icon" size={18} aria-hidden="true" />
           </button>
         </span>

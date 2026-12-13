@@ -70,9 +70,40 @@ let pending: PendingDelete[] = []
 const timers = new Map<string, ReturnType<typeof setTimeout>>()
 const listeners = new Set<() => void>()
 
+// Deletes the user confirmed survive a reload or a closed tab: the app finishes them the next time it opens.
+const SAVED_KEY = 'minuta.pendingDeletes'
+
 function setPending(next: PendingDelete[]) {
   pending = next
+  try {
+    const saved = pending.filter((item) => item.phase !== 'failed').map(({ id, title }) => ({ id, title }))
+    if (saved.length) localStorage.setItem(SAVED_KEY, JSON.stringify(saved))
+    else localStorage.removeItem(SAVED_KEY)
+  } catch {
+    // Storage blocked (private mode): deletes still work while the page stays open.
+  }
   listeners.forEach((listener) => listener())
+}
+
+/** On sign-out: another account on this browser must not try (or see) these deletes. */
+export function forgetPendingDeletes() {
+  timers.forEach((timer) => clearTimeout(timer))
+  timers.clear()
+  setPending([])
+}
+
+/** Finishes the deletes a previous visit left halfway. Call once the user is signed in. */
+export function resumePendingDeletes() {
+  let saved: { id: string; title: string }[] = []
+  try {
+    saved = JSON.parse(localStorage.getItem(SAVED_KEY) ?? '[]')
+  } catch {
+    return
+  }
+  const fresh = saved.filter((item) => item?.id && !pending.some((entry) => entry.id === item.id))
+  if (!fresh.length) return
+  setPending([...pending, ...fresh.map((item) => ({ id: item.id, title: item.title ?? '', phase: 'deleting' as const }))])
+  fresh.forEach((item) => void runDelete(item.id))
 }
 
 function patch(id: string, phase: PendingDelete['phase']) {

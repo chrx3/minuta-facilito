@@ -351,7 +351,7 @@ minuta-facilito/
 │   ├── arquitectura.md          # Diagramas de secuencia y decisiones técnicas
 │   ├── casos-de-uso.md          # Escenarios de uso paso a paso
 │   ├── pitch.md                 # Resumen del proyecto: problema, solución y uso de AWS
-│   └── guion-video.md           # Guion del video de la demo
+│   └── guion-video.md           # Guion final del video (narración y escenas)
 └── desktop/                     # App de escritorio en Rust (workspace de Cargo aparte, fuera del build de la web)
 ```
 

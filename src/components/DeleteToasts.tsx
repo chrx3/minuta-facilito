@@ -1,9 +1,9 @@
 import { useEffect } from 'react'
 import { AlertCircle, Trash2 } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
-import { dismissDeleteNotice, resumePendingDeletes, undoDelete, usePendingDeletes } from '../lib/meetings'
+import { dismissDeleteNotice, resumePendingDeletes, undoDelete, usePendingDeletes } from '../lib/deletes'
 
-/** "Reunión eliminada · Deshacer" while a delete waits, and a notice if it fails. Lives above every screen. */
+/** "Reunión (o tarea) eliminada · Deshacer" while a delete waits, and a notice if it fails. Lives above every screen. */
 export function DeleteToasts() {
   const pending = usePendingDeletes()
   useEffect(() => resumePendingDeletes(), [])
@@ -25,7 +25,7 @@ export function DeleteToasts() {
             <span className="undo-toast-text">
               {item.phase === 'failed'
                 ? <>No pudimos eliminar <strong>«{item.title}»</strong>. Inténtalo de nuevo.</>
-                : <>Reunión <strong>«{item.title}»</strong> eliminada</>}
+                : <>{item.kind === 'task' ? 'Tarea' : 'Reunión'} <strong>«{item.title}»</strong> eliminada</>}
             </span>
             {item.phase === 'waiting' && <button className="small undo-toast-action" onClick={() => undoDelete(item.id)}>Deshacer</button>}
             {item.phase === 'failed' && <button className="small undo-toast-action" onClick={() => dismissDeleteNotice(item.id)}>Cerrar</button>}

@@ -8,6 +8,7 @@ import { EASE_OUT } from '../lib/motion'
 import { arrivalLabel, statusOf, type Arrival } from '../lib/tasks'
 import { AgentNote } from './AgentNote'
 import { MoveMenu } from './MoveMenu'
+import { scheduleDelete } from '../lib/deletes'
 
 function TaskBody({ task }: { task: Task }) {
   const due = task.dueDate ? dueInfo(task.dueDate, statusOf(task) === 'DONE') : null
@@ -141,7 +142,12 @@ export function TaskCard({ task, projectName, arrival, landing, flight, sorting,
             >
               <GripVertical className="icon" size={16} aria-hidden="true" />
             </button>
-            <MoveMenu title={task.title} current={status} onSelect={(next) => onMove(task, next)} />
+            <MoveMenu
+              title={task.title}
+              current={status}
+              onSelect={(next) => onMove(task, next)}
+              onDelete={() => scheduleDelete({ id: task.id, kind: 'task', title: task.title })}
+            />
           </div>
         </div>
         <TaskBody task={task} />

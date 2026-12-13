@@ -57,14 +57,27 @@ async function deleteMeeting(meetingId: string) {
   dismissInterruptedMeeting(meetingId)
 }
 
+/** Deletes a task with its activity history. */
+async function deleteTask(taskId: string) {
+  let nextToken: string | null | undefined
+  do {
+    const page = await client.models.Activity.list({ filter: { taskId: { eq: taskId } }, nextToken, limit: 1000 })
+    failIf(page.errors)
+    for (const activity of page.data) failIf((await client.models.Activity.delete({ id: activity.id })).errors)
+    nextToken = page.nextToken
+  } while (nextToken)
+  failIf((await client.models.Task.delete({ id: taskId })).errors)
+}
+
 // ---------- Delete with undo ----------
-// The row leaves the list at once; the real delete runs after UNDO_MS unless the user undoes it.
+// The meeting row or task card leaves the screen at once; the real delete runs after UNDO_MS unless the user undoes it.
 // Kept outside the screens so it finishes even if the user moves to another page meanwhile.
 
 const UNDO_MS = 6000
 const FAILED_NOTICE_MS = 8000
 
-export type PendingDelete = { id: string; title: string; phase: 'waiting' | 'deleting' | 'failed' }
+export type DeleteKind = 'meeting' | 'task'
+export type PendingDelete = { id: string; kind: DeleteKind; title: string; phase: 'waiting' | 'deleting' | 'failed' }
 
 let pending: PendingDelete[] = []
 const timers = new Map<string, ReturnType<typeof setTimeout>>()
@@ -76,7 +89,7 @@ const SAVED_KEY = 'minuta.pendingDeletes'
 function setPending(next: PendingDelete[]) {
   pending = next
   try {
-    const saved = pending.filter((item) => item.phase !== 'failed').map(({ id, title }) => ({ id, title }))
+    const saved = pending.filter((item) => item.phase !== 'failed').map(({ id, kind, title }) => ({ id, kind, title }))
     if (saved.length) localStorage.setItem(SAVED_KEY, JSON.stringify(saved))
     else localStorage.removeItem(SAVED_KEY)
   } catch {
@@ -94,7 +107,7 @@ export function forgetPendingDeletes() {
 
 /** Finishes the deletes a previous visit left halfway. Call once the user is signed in. */
 export function resumePendingDeletes() {
-  let saved: { id: string; title: string }[] = []
+  let saved: { id: string; kind?: DeleteKind; title: string }[] = []
   try {
     saved = JSON.parse(localStorage.getItem(SAVED_KEY) ?? '[]')
   } catch {
@@ -102,7 +115,10 @@ export function resumePendingDeletes() {
   }
   const fresh = saved.filter((item) => item?.id && !pending.some((entry) => entry.id === item.id))
   if (!fresh.length) return
-  setPending([...pending, ...fresh.map((item) => ({ id: item.id, title: item.title ?? '', phase: 'deleting' as const }))])
+  setPending([
+    ...pending,
+    ...fresh.map((item) => ({ id: item.id, kind: item.kind === 'task' ? 'task' as const : 'meeting' as const, title: item.title ?? '', phase: 'deleting' as const })),
+  ])
   fresh.forEach((item) => void runDelete(item.id))
 }
 
@@ -125,15 +141,15 @@ export function usePendingDeletes() {
   return useSyncExternalStore(subscribe, () => pending)
 }
 
-/** Ids hidden from lists: waiting for the undo window or being deleted. A failed delete shows the meeting again. */
-export function hiddenMeetingIds(items: PendingDelete[]) {
-  return new Set(items.filter((item) => item.phase !== 'failed').map((item) => item.id))
+/** Ids hidden from the screen: waiting for the undo window or being deleted. A failed delete shows the item again. */
+export function hiddenIds(items: PendingDelete[], kind: DeleteKind) {
+  return new Set(items.filter((item) => item.kind === kind && item.phase !== 'failed').map((item) => item.id))
 }
 
-export function scheduleDelete(meeting: Pick<Meeting, 'id' | 'title'>) {
-  if (pending.some((item) => item.id === meeting.id)) forget(meeting.id)
-  setPending([...pending, { id: meeting.id, title: meeting.title, phase: 'waiting' }])
-  timers.set(meeting.id, setTimeout(() => void runDelete(meeting.id), UNDO_MS))
+export function scheduleDelete(item: { id: string; kind: DeleteKind; title: string }) {
+  if (pending.some((entry) => entry.id === item.id)) forget(item.id)
+  setPending([...pending, { id: item.id, kind: item.kind, title: item.title, phase: 'waiting' }])
+  timers.set(item.id, setTimeout(() => void runDelete(item.id), UNDO_MS))
 }
 
 export function undoDelete(id: string) {
@@ -148,9 +164,11 @@ export function dismissDeleteNotice(id: string) {
 
 async function runDelete(id: string) {
   timers.delete(id)
+  const item = pending.find((entry) => entry.id === id)
+  if (!item) return
   patch(id, 'deleting')
   try {
-    await deleteMeeting(id)
+    await (item.kind === 'task' ? deleteTask(id) : deleteMeeting(id))
     forget(id)
   } catch (error) {
     console.error('Meeting delete failed', error)

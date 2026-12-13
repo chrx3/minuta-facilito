@@ -3,7 +3,7 @@ import { CalendarDays, ChevronLeft, ChevronRight, Mic, Trash2 } from 'lucide-rea
 import { AnimatePresence, motion } from 'motion/react'
 import { client, type Meeting, type Project } from '../lib/client'
 import { formatDateTime } from '../lib/format'
-import { deleteBlocker, hiddenMeetingIds, scheduleDelete, usePendingDeletes } from '../lib/meetings'
+import { deleteBlocker, hiddenIds, scheduleDelete, usePendingDeletes } from '../lib/deletes'
 import { useRecording } from '../lib/recording'
 import { itemVariants } from '../lib/motion'
 import { RecorderPanel } from './RecorderPanel'
@@ -23,7 +23,7 @@ export function ProjectView({ projectId, onOpenMeeting, onBack }: {
   const [meetingsLoaded, setMeetingsLoaded] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
-  const hidden = hiddenMeetingIds(usePendingDeletes())
+  const hidden = hiddenIds(usePendingDeletes(), 'meeting')
   const visibleMeetings = meetings.filter((m) => !hidden.has(m.id))
 
   useEffect(() => {
@@ -111,7 +111,7 @@ function MeetingRow({ meeting, onOpen }: { meeting: Meeting; onOpen: () => void 
   function requestDelete() {
     const reason = deleteBlocker(meeting, recording.phase === 'idle' ? null : recording.meetingId)
     if (reason) setBlocker(reason)
-    else scheduleDelete(meeting)
+    else scheduleDelete({ id: meeting.id, kind: 'meeting', title: meeting.title })
   }
 
   return (

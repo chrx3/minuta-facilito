@@ -51,6 +51,7 @@ import {
   type SortUpdate,
 } from '../lib/tasks'
 import { TaskCard, TaskCardOverlay } from './TaskCard'
+import { hiddenIds, usePendingDeletes } from '../lib/deletes'
 
 const FRESH_MS = 7000
 const TOAST_MS = 6000
@@ -308,10 +309,11 @@ export function BoardView({ onGoToProjects, onOpenMeeting }: {
     return () => clearTimeout(timer)
   }, [loaded, later])
 
-  const displayTasks = useMemo(
-    () => tasks.map((t) => (optimistic[t.id] ? { ...t, ...optimistic[t.id] } : t)),
-    [tasks, optimistic],
-  )
+  const pendingDeletes = usePendingDeletes()
+  const displayTasks = useMemo(() => {
+    const deleted = hiddenIds(pendingDeletes, 'task')
+    return tasks.filter((t) => !deleted.has(t.id)).map((t) => (optimistic[t.id] ? { ...t, ...optimistic[t.id] } : t))
+  }, [tasks, optimistic, pendingDeletes])
   const projectName = useMemo(() => new Map(projects.map((p) => [p.id, p.name])), [projects])
   const visible = useMemo(
     () => (projectFilter ? displayTasks.filter((t) => t.projectId === projectFilter) : displayTasks),
@@ -533,7 +535,7 @@ export function BoardView({ onGoToProjects, onOpenMeeting }: {
     }
   }, [proposals, projectFilter])
 
-  const boardTasks = tasks.filter((t) => TASK_COLUMNS.some((c) => c.status === statusOf(t)))
+  const boardTasks = displayTasks.filter((t) => TASK_COLUMNS.some((c) => c.status === statusOf(t)))
   const openCount = boardTasks.filter((t) => statusOf(t) !== 'DONE').length
 
   return (

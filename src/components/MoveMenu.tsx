@@ -1,18 +1,19 @@
 import { useEffect, useId, useRef, useState, type SyntheticEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowRightLeft, Check } from 'lucide-react'
+import { ArrowRightLeft, Check, Trash2 } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { TASK_COLUMNS, type TaskStatus } from '../lib/client'
 import { EASE_OUT } from '../lib/motion'
 
 type Position = { top?: number; bottom?: number; right: number }
 
-// Accessible alternative to dragging: a small menu to send the task to another column.
+// Accessible alternative to dragging: a small menu to send the task to another column, or delete it.
 // Rendered in a portal so neither the card's transforms nor the column's overflow can clip it.
-export function MoveMenu({ title, current, onSelect }: {
+export function MoveMenu({ title, current, onSelect, onDelete }: {
   title: string
   current: TaskStatus
   onSelect: (status: TaskStatus) => void
+  onDelete?: () => void
 }) {
   const [position, setPosition] = useState<Position | null>(null)
   const trigger = useRef<HTMLButtonElement>(null)
@@ -59,7 +60,7 @@ export function MoveMenu({ title, current, onSelect }: {
     e.stopPropagation()
     if (e.key === 'Escape') return close()
     if (e.key === 'Tab') return close(false)
-    const items = Array.from(panel.current!.querySelectorAll<HTMLElement>('[role="menuitemradio"]'))
+    const items = Array.from(panel.current!.querySelectorAll<HTMLElement>('[role="menuitemradio"], [role="menuitem"]'))
     const index = items.indexOf(document.activeElement as HTMLElement)
     const keyMove: Record<string, number> = {
       ArrowDown: (index + 1) % items.length,
@@ -78,8 +79,8 @@ export function MoveMenu({ title, current, onSelect }: {
       <button
         ref={trigger}
         className="icon-btn move-trigger"
-        aria-label={`Mover «${title}» a otra columna`}
-        title="Mover a…"
+        aria-label={onDelete ? `Mover o eliminar «${title}»` : `Mover «${title}» a otra columna`}
+        title={onDelete ? 'Mover o eliminar' : 'Mover a…'}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
@@ -127,6 +128,22 @@ export function MoveMenu({ title, current, onSelect }: {
                   {col.status === current && <Check className="icon" size={15} aria-hidden="true" />}
                 </button>
               ))}
+              {onDelete && (
+                <>
+                  <div className="menu-separator" role="separator" />
+                  <button
+                    role="menuitem"
+                    className="menu-item menu-item-danger"
+                    onClick={() => {
+                      close(false)
+                      onDelete()
+                    }}
+                  >
+                    <Trash2 className="icon" size={15} aria-hidden="true" />
+                    <span className="menu-item-label">Eliminar tarea</span>
+                  </button>
+                </>
+              )}
             </motion.div>
           )}
         </AnimatePresence>,

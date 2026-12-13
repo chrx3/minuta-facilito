@@ -12,7 +12,7 @@ import { generateClient } from 'aws-amplify/data';
 import { getAmplifyDataClientConfig } from '@aws-amplify/backend/function/runtime';
 import { env } from '$amplify/env/demo-reset';
 import type { Schema } from '../../data/resource';
-import { DEMO_SEED, type SeedTask } from './seed';
+import { DEMO_SEED, type SeedMeeting, type SeedProject, type SeedTask } from './seed';
 
 const { resourceConfig, libraryOptions } = await getAmplifyDataClientConfig(env);
 Amplify.configure(resourceConfig, libraryOptions);
@@ -128,46 +128,122 @@ async function createTask(owner: string, projectId: string, meetingId: string | 
   if (errors) throw new Error(`Task.create failed: ${JSON.stringify(errors)}`);
 }
 
-/** Returns false when another run got there first (the scheduled runs can overlap). */
-async function seed(sub: string): Promise<boolean> {
-  const owner = `${sub}::${sub}`;
-  for (const [index, project] of DEMO_SEED.entries()) {
-    // Fixed ids: creating one that already exists fails, so two overlapping runs cannot seed twice.
-    const { data: created, errors } = await client.models.Project.create({
-      id: `demo-${sub}-${index}`,
-      owner,
-      name: project.name,
-      description: project.description,
-    });
-    if (!created) {
-      if (JSON.stringify(errors).includes('ConditionalCheckFailed')) return false;
-      throw new Error(`Project.create failed: ${JSON.stringify(errors)}`);
+function isDuplicate(errors: unknown) {
+  return JSON.stringify(errors ?? '').includes('ConditionalCheckFailed');
+}
+
+/**
+ * Creates one sample meeting with its tasks. A task the project already has (by title) is linked to the meeting
+ * instead of created again. False if the meeting already existed.
+ */
+async function createMeeting(owner: string, projectId: string, id: string, meeting: SeedMeeting, existingTasks: Map<string, string>) {
+  const startedAt = new Date(`${localDay(-meeting.daysAgo)}T14:00:00Z`).toISOString();
+  const { data: saved, errors } = await client.models.Meeting.create({
+    id,
+    owner,
+    projectId,
+    title: meeting.title,
+    status: 'DONE',
+    startedAt,
+    durationSec: meeting.durationSec,
+    summary: meeting.summary,
+    decisions: meeting.decisions,
+    transcript: JSON.stringify({ speakers: meeting.speakers, turns: meeting.turns }),
+  });
+  if (!saved) {
+    if (isDuplicate(errors)) return false;
+    throw new Error(`Meeting.create failed: ${JSON.stringify(errors)}`);
+  }
+  for (const task of meeting.tasks) {
+    const existingId = existingTasks.get(task.title);
+    if (!existingId) {
+      await createTask(owner, projectId, saved.id, task);
+      continue;
     }
-    for (const task of project.tasks) await createTask(owner, created.id, undefined, task);
-    for (const meeting of project.meetings) {
-      const startedAt = new Date(`${localDay(-meeting.daysAgo)}T14:00:00Z`).toISOString();
-      const { data: savedMeeting, errors: meetingErrors } = await client.models.Meeting.create({
-        owner,
-        projectId: created.id,
-        title: meeting.title,
-        status: 'DONE',
-        startedAt,
-        durationSec: meeting.durationSec,
-        summary: meeting.summary,
-        decisions: meeting.decisions,
-        transcript: JSON.stringify({ speakers: meeting.speakers, turns: meeting.turns }),
-      });
-      if (!savedMeeting) throw new Error(`Meeting.create failed: ${JSON.stringify(meetingErrors)}`);
-      for (const task of meeting.tasks) await createTask(owner, created.id, savedMeeting.id, task);
-    }
+    const { errors: linkErrors } = await client.models.Task.update({ id: existingId, meetingId: saved.id });
+    if (linkErrors) throw new Error(`Task.update failed: ${JSON.stringify(linkErrors)}`);
   }
   return true;
 }
 
+// Fixed ids: creating one that already exists fails, so overlapping runs cannot seed twice.
+const projectId = (sub: string, index: number) => `demo-${sub}-${index}`;
+const meetingId = (sub: string, index: number, meetingIndex: number) => `demo-${sub}-${index}-m${meetingIndex}`;
+
+/** Creates one sample project with everything in it. False if it already existed. */
+async function createProject(sub: string, index: number, project: SeedProject) {
+  const owner = `${sub}::${sub}`;
+  const { data: created, errors } = await client.models.Project.create({
+    id: projectId(sub, index),
+    owner,
+    name: project.name,
+    description: project.description,
+  });
+  if (!created) {
+    if (isDuplicate(errors)) return false;
+    throw new Error(`Project.create failed: ${JSON.stringify(errors)}`);
+  }
+  for (const task of project.tasks) await createTask(owner, created.id, undefined, task);
+  for (const [meetingIndex, meeting] of project.meetings.entries()) {
+    await createMeeting(owner, created.id, meetingId(sub, index, meetingIndex), meeting, new Map());
+  }
+  return true;
+}
+
+/** Returns false when another run got there first (the scheduled runs can overlap). */
+async function seed(sub: string): Promise<boolean> {
+  for (const [index, project] of DEMO_SEED.entries()) {
+    if (!(await createProject(sub, index, project))) return false;
+  }
+  return true;
+}
+
+/** Title → id of the meetings or tasks of a project. */
+async function titlesOf(model: 'Meeting' | 'Task', owner: string, projectIdValue: string) {
+  const models = client.models as unknown as Record<string, { list: (options: object) => Promise<{ data: { id: string; title: string }[]; nextToken?: string | null }> }>;
+  const titles = new Map<string, string>();
+  let nextToken: string | null | undefined;
+  do {
+    const page = await models[model].list({
+      filter: { owner: { beginsWith: owner }, projectId: { eq: projectIdValue } },
+      selectionSet: ['id', 'title'],
+      nextToken,
+      limit: 1000,
+    });
+    page.data.forEach((row) => titles.set(row.title, row.id));
+    nextToken = page.nextToken;
+  } while (nextToken);
+  return titles;
+}
+
+/**
+ * Puts back sample projects and meetings a visitor deleted, leaving everything else as they left it.
+ * A meeting comes back linked to the tasks the visitor kept (accepted ones survive a delete), creating only the missing ones.
+ */
+async function repair(sub: string) {
+  const owner = `${sub}::${sub}`;
+  const restored: string[] = [];
+  for (const [index, project] of DEMO_SEED.entries()) {
+    const { data: existing } = await client.models.Project.get({ id: projectId(sub, index) }, { selectionSet: ['id'] });
+    if (!existing) {
+      if (await createProject(sub, index, project)) restored.push(project.name);
+      continue;
+    }
+    const meetingTitles = await titlesOf('Meeting', `${sub}::`, existing.id);
+    const missing = project.meetings.map((meeting, meetingIndex) => ({ meeting, meetingIndex })).filter(({ meeting }) => !meetingTitles.has(meeting.title));
+    if (!missing.length) continue;
+    const taskTitles = await titlesOf('Task', `${sub}::`, existing.id);
+    for (const { meeting, meetingIndex } of missing) {
+      if (await createMeeting(owner, existing.id, meetingId(sub, index, meetingIndex), meeting, taskTitles)) restored.push(meeting.title);
+    }
+  }
+  return restored;
+}
+
 /**
  * Keeps the public demo account usable for whoever tries it next: every 10 minutes the account itself
- * (password, enabled, email), and once a day (05:00 in Chile), or whenever it has no projects left, its data
- * back to the sample. event.mode 'full' forces the data reset (for a manual run).
+ * (password, enabled, email) and any sample project or meeting a visitor deleted; once a day (05:00 in Chile),
+ * or whenever it has no projects left, all its data back to the sample. event.mode 'full' forces the data reset (for a manual run).
  */
 export const handler = async (event: ResetEvent) => {
   if (!DEMO_EMAIL || !DEMO_PASSWORD) return { skipped: 'no demo account configured' };
@@ -180,7 +256,11 @@ export const handler = async (event: ResetEvent) => {
     const { data: projects } = await client.models.Project.list({ filter: { owner: { beginsWith: owner } }, selectionSet: ['id'], limit: 1000 });
     reseed = projects.length === 0;
   }
-  if (!reseed) return { account: 'restored' };
+  if (!reseed) {
+    const restored = await repair(sub);
+    if (restored.length) console.log('Demo sample restored', { restored });
+    return { account: 'restored', restored };
+  }
 
   const deleted = await deleteAll(owner);
   if (!(await seed(sub))) return { account: 'restored', reseeded: false, reason: 'another run is seeding' };

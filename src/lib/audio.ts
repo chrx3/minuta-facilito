@@ -372,16 +372,26 @@ function openMicrophone() {
   })
 }
 
-// A microphone the system paused is recorded as digital silence; a real room, however quiet, never is.
-// Returns how many milliseconds of 16 kHz samples are such silence, measured in windows of a tenth of a second.
+// A microphone the system paused is recorded as digital silence for as long as it lasts; a real room, however quiet,
+// is not, and a short run of zeros is just a pause between words. Returns how many milliseconds of 16 kHz samples
+// belong to runs of such silence of at least PAUSED_RUN_MS, measured in windows of a tenth of a second.
+const PAUSED_RUN_MS = 3000
+
 function pausedMs(samples: Float32Array) {
   const window = TARGET_RATE / 10
   let paused = 0
+  let run = 0
+  const closeRun = () => {
+    if (run >= PAUSED_RUN_MS) paused += run
+    run = 0
+  }
   for (let start = 0; start + window <= samples.length; start += window) {
     let live = false
     for (let i = start; i < start + window && !live; i += 4) live = Math.abs(samples[i]) > 1e-4
-    if (!live) paused += 100
+    if (live) closeRun()
+    else run += 100
   }
+  closeRun()
   return paused
 }
 
@@ -639,6 +649,8 @@ export class MeetingRecorder {
           const part = this.parts.shift()!
           await this.fillFrom(part, final)
           this.gaps = this.gaps.filter((gap) => gap.to > part.to)
+          // A hidden page may be closed by the system at any moment: what was rescued is sent now, not held for a longer block.
+          if (document.visibilityState !== 'visible') this.fillMerger.flush()
         }
         if (final) {
           // No part is left to cover what is still missing: the backup was not recording either.

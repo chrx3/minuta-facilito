@@ -56,6 +56,13 @@ export function formatDateTime(iso: string) {
   return new Date(iso).toLocaleString('es', { dateStyle: 'medium', timeStyle: 'short' })
 }
 
+// Visible speaker label: stored/backend values stay 'Yo'/'Ellos', the UI says "Tú"/"Llamada".
+export function speakerDisplayLabel(speaker: string) {
+  if (speaker === 'Yo' || speaker === 'Tú') return 'Tú'
+  if (speaker === 'Ellos' || speaker === 'Llamada') return 'Llamada'
+  return speaker
+}
+
 export function initialOf(text?: string | null) {
   return (text?.trim()[0] ?? '?').toUpperCase()
 }

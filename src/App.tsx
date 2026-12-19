@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
 import { useAuthenticator } from '@aws-amplify/ui-react'
 import { signOut } from 'aws-amplify/auth'
-import { Bot, FolderKanban, LayoutGrid, LogOut, Mic, Sparkles, User } from 'lucide-react'
+import { CalendarDays, LayoutGrid, Mic, Sparkles } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { viewVariants } from './lib/motion'
 import { onRecordingFinished } from './lib/recording'
 import { RecordingBar } from './components/RecordingBar'
 import { DeleteToasts } from './components/DeleteToasts'
 import { forgetPendingDeletes } from './lib/deletes'
-import { initialOf } from './lib/format'
 import { AppNav, type NavItem } from './components/AppNav'
+import { UserMenu } from './components/UserMenu'
+import { MeetingsHome } from './components/MeetingsHome'
 import { LoginScreen } from './components/LoginScreen'
 import { BrandMark } from './components/ui/BrandMark'
 import { ProjectsView } from './components/ProjectsView'
@@ -21,9 +22,10 @@ import { ChatView } from './components/ChatView'
 import { RecordView } from './components/RecordView'
 
 type Route =
+  | { name: 'meetings' }
   | { name: 'board' }
   | { name: 'projects' }
-  | { name: 'agents' }
+  | { name: 'settings' }
   | { name: 'chat' }
   | { name: 'record' }
   | { name: 'project'; projectId: string }
@@ -34,8 +36,9 @@ function routeFromHash(hash: string): Route {
   const [name, projectId, , meetingId] = hash.replace(/^#\/?/, '').split('/')
   if (name === 'projects' && projectId && meetingId) return { name: 'meeting', projectId, meetingId }
   if (name === 'projects' && projectId) return { name: 'project', projectId }
-  if (name === 'projects' || name === 'agents' || name === 'chat' || name === 'record') return { name }
-  return { name: 'board' }
+  if (name === 'projects' || name === 'chat' || name === 'record' || name === 'board') return { name }
+  if (name === 'settings' || name === 'agents') return { name: 'settings' }
+  return { name: 'meetings' }
 }
 
 function hashOf(route: Route) {
@@ -76,14 +79,13 @@ export default function App() {
 
   if (authStatus !== 'authenticated') return <LoginScreen />
 
-  const inProjects = route.name === 'projects' || route.name === 'project' || route.name === 'meeting'
+  const inMeetings = route.name === 'meetings' || route.name === 'project' || route.name === 'meeting' || route.name === 'record'
   const loginId = user?.signInDetails?.loginId
 
   const navItems: NavItem[] = [
-    { key: 'board', label: 'Mi tablero', icon: LayoutGrid, active: route.name === 'board', go: () => setRoute({ name: 'board' }) },
-    { key: 'projects', label: 'Proyectos', icon: FolderKanban, active: inProjects, go: () => setRoute({ name: 'projects' }) },
+    { key: 'meetings', label: 'Reuniones', icon: CalendarDays, active: inMeetings, go: () => setRoute({ name: 'meetings' }) },
+    { key: 'board', label: 'Tareas', icon: LayoutGrid, active: route.name === 'board', go: () => setRoute({ name: 'board' }) },
     { key: 'chat', label: 'Asistente', icon: Sparkles, active: route.name === 'chat', go: () => setRoute({ name: 'chat' }) },
-    { key: 'agents', label: 'Agentes', icon: Bot, active: route.name === 'agents', go: () => setRoute({ name: 'agents' }) },
   ]
 
   return (
@@ -96,11 +98,12 @@ export default function App() {
             <Mic className="icon" size={16} aria-hidden="true" />
             <span className="record-cta-label">Grabar reunión</span>
           </button>
-          <span className="avatar" aria-hidden="true">{loginId ? initialOf(loginId) : <User className="icon" size={16} />}</span>
-          <span className="user-email">{loginId}</span>
-          <button className="icon-btn" onClick={() => { forgetPendingDeletes(); signOut() }} aria-label="Salir" title="Salir">
-            <LogOut className="icon" size={18} aria-hidden="true" />
-          </button>
+          <UserMenu
+            email={loginId}
+            onGoToProjects={() => setRoute({ name: 'projects' })}
+            onGoToAgents={() => setRoute({ name: 'settings' })}
+            onSignOut={() => { forgetPendingDeletes(); signOut() }}
+          />
         </span>
       </header>
       <RecordingBar
@@ -111,6 +114,12 @@ export default function App() {
       <main className="content" ref={mainRef} tabIndex={-1}>
         <AnimatePresence mode="wait" initial={false}>
           <motion.div key={viewKey} variants={viewVariants} initial="initial" animate="animate" exit="exit">
+            {route.name === 'meetings' && (
+              <MeetingsHome
+                onOpenMeeting={(projectId, meetingId) => setRoute({ name: 'meeting', projectId, meetingId })}
+                onGoToRecord={() => setRoute({ name: 'record' })}
+              />
+            )}
             {route.name === 'board' && (
               <BoardView
                 onGoToProjects={() => setRoute({ name: 'projects' })}
@@ -119,7 +128,7 @@ export default function App() {
             )}
             {route.name === 'chat' && <ChatView />}
             {route.name === 'record' && <RecordView />}
-            {route.name === 'agents' && <AgentsView />}
+            {route.name === 'settings' && <AgentsView />}
             {route.name === 'projects' && <ProjectsView onOpen={(projectId) => setRoute({ name: 'project', projectId })} />}
             {route.name === 'project' && (
               <ProjectView

@@ -80,9 +80,6 @@
   .meter-off { transition: none; }
 }
 
-.rec-source { display: flex; flex-direction: column; gap: 6px; font-size: 0.8125rem; color: var(--muted); }
-.rec-source select { width: 100%; color: var(--text); }
-
 /* Live transcript while recording: the turns appear a few seconds after each pause */
 .rec-transcript { display: flex; flex-direction: column; gap: 8px; padding-top: 14px; border-top: 1px solid var(--border); }
 .rec-transcript h4 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 0.8125rem; font-weight: 650; color: var(--muted); letter-spacing: 0.01em; }

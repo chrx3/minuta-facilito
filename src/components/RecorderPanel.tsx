@@ -1,5 +1,5 @@
-import { useEffect, useState, type FormEvent } from 'react'
-import { AudioLines, Info, LoaderCircle, Mic, Monitor, Smartphone, Square, TriangleAlert, Upload, Users, X, type LucideIcon } from 'lucide-react'
+import { useState, type FormEvent } from 'react'
+import { Info, LoaderCircle, Mic, Smartphone, Square, TriangleAlert, Upload, Users, X, type LucideIcon } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { formatClock } from '../lib/format'
 import { EASE_OUT } from '../lib/motion'
@@ -7,9 +7,7 @@ import {
   UPLOAD_ACCEPT,
   backgroundCapture,
   isMobileRecorder,
-  listAudioInputs,
   supportsSystemAudio,
-  type AudioInput,
   type SystemSource,
 } from '../lib/audio'
 import { dismissInterrupted, startRecording, stopRecording, uploadRecordingFile, useRecording } from '../lib/recording'
@@ -17,17 +15,14 @@ import { LiveTranscript } from './LiveTranscript'
 import { RecordingNotices } from './RecordingNotices'
 import { liveTurns, useLiveSegments } from './useLiveSegments'
 
-const SCAN = 'scan'
-const DISPLAY = 'display'
-
-// What to expect if the phone leaves this page while recording. The screen only stays on by itself where the browser can hold it.
+// What to expect if the phone leaves this page while recording.
 function mobileAdvice() {
-  const stay = `Deja esta pantalla abierta mientras grabas${'wakeLock' in navigator ? ' (la mantenemos encendida)' : ''}`
+  const stay = `Deja esta pantalla abierta mientras grabas${'wakeLock' in navigator ? ' (la mantenemos encendida)' : ''}.`
   const advice = {
-    continues: 'Si cambias de app, la grabación sigue y la transcripción se pone al día cuando vuelves.',
-    unreliable: `${stay}: si sales, el sistema puede pausar el micrófono.`,
-    stops: `${stay}: en iPhone y iPad el micrófono se pausa si cambias de app o bloqueas la pantalla, y se retoma al volver.`,
-    'stops-installed': `${stay}: en la app instalada en iPhone y iPad el micrófono se pausa si cambias de app o bloqueas la pantalla, y se retoma al volver. Si necesitas salir mientras grabas, usa Minuta Facilito desde Safari, donde suele seguir grabando.`,
+    continues: 'Si cambias de app, la grabación sigue.',
+    unreliable: `${stay} Si sales, el sistema puede pausar el micrófono.`,
+    stops: `${stay} En iPhone o iPad el micrófono se pausa si sales o bloqueas la pantalla, y se retoma al volver.`,
+    'stops-installed': `${stay} En la app instalada en iPhone o iPad el micrófono se pausa si sales o bloqueas la pantalla.`,
   }
   return `Ideal para reuniones presenciales: el teléfono capta a todos. ${advice[backgroundCapture()]}`
 }
@@ -38,9 +33,6 @@ export function RecorderPanel({ projectId }: { projectId: string }) {
   const [mobile] = useState(isMobileRecorder)
   const [title, setTitle] = useState('')
   const [captureSystem, setCaptureSystem] = useState(() => !mobile && supportsSystemAudio())
-  // 'display' (shared tab/screen) or the deviceId of an audio input carrying the meeting's sound.
-  const [othersSource, setOthersSource] = useState(supportsSystemAudio() ? DISPLAY : '')
-  const [inputs, setInputs] = useState<AudioInput[]>([])
   const [formError, setFormError] = useState('')
   const recording = useRecording()
   // Another project's meeting is recording: this panel shows the form, but it cannot start a second one.
@@ -50,38 +42,10 @@ export function RecorderPanel({ projectId }: { projectId: string }) {
   const error = formError || (busyElsewhere ? '' : recording.error)
   const segments = useLiveSegments(phase === 'recording' ? recording.meetingId : null)
 
-  function applyInputs(found: AudioInput[]) {
-    setInputs(found)
-    setOthersSource((current) => {
-      if (current && (current === DISPLAY || found.some((d) => d.deviceId === current))) return current
-      return supportsSystemAudio() ? DISPLAY : (found.find((d) => d.isVirtual) ?? found[0])?.deviceId ?? ''
-    })
-  }
-
-  function onInputsDenied() {
-    setFormError('Necesito permiso para el micrófono para ver tus dispositivos de audio.')
-  }
-
-  // Outside Chrome/Edge a device is the only way to record the others, so ask for the names right away.
-  useEffect(() => {
-    if (!captureSystem || phase !== 'idle') return
-    listAudioInputs(!supportsSystemAudio()).then(applyInputs, onInputsDenied)
-    const refresh = () => void listAudioInputs(false).then(applyInputs, onInputsDenied)
-    navigator.mediaDevices.addEventListener('devicechange', refresh)
-    return () => navigator.mediaDevices.removeEventListener('devicechange', refresh)
-  }, [captureSystem, phase])
-
   async function start(e: FormEvent) {
     e.preventDefault()
     setFormError('')
-    let source: SystemSource = null
-    if (captureSystem) {
-      if (!othersSource) {
-        setFormError('Elige de dónde viene el audio de los demás, o desactiva "Grabar también a los demás".')
-        return
-      }
-      source = othersSource === DISPLAY ? { kind: 'display' } : { kind: 'device', deviceId: othersSource }
-    }
+    const source: SystemSource = !mobile && captureSystem && supportsSystemAudio() ? { kind: 'display' } : null
     await startRecording(projectId, title.trim() || `Reunión ${new Date().toLocaleString('es')}`, source)
     setTitle('')
   }
@@ -123,7 +87,7 @@ export function RecorderPanel({ projectId }: { projectId: string }) {
                   <Smartphone className="icon" size={16} aria-hidden="true" />
                   <span>{mobileAdvice()}</span>
                 </p>
-              ) : (
+              ) : supportsSystemAudio() ? (
                 <label className="switch-row">
                   <input
                     type="checkbox"
@@ -133,56 +97,14 @@ export function RecorderPanel({ projectId }: { projectId: string }) {
                     onChange={(e) => setCaptureSystem(e.target.checked)}
                   />
                   <span className="switch-text">
-                    <strong>Grabar también a los demás</strong>
-                    <span>{supportsSystemAudio() ? 'Audio de Zoom, Meet, Teams…' : 'Avanzado: con un dispositivo virtual como BlackHole o VB-Cable'}</span>
+                    <strong>Incluir el audio de la llamada</strong>
+                    <span>Zoom, Meet, Teams… Chrome te pedirá compartir la pestaña con audio</span>
                   </span>
                 </label>
-              )}
-              {!mobile && !supportsSystemAudio() && !captureSystem && (
+              ) : (
                 <p className="callout is-info">
                   <Info className="icon" size={16} aria-hidden="true" />
-                  <span>
-                    Este navegador no puede grabar el audio de otra pestaña. Para grabar a los demás, abre Minuta Facilito en <b>Chrome o Edge</b>,
-                    o sube la grabación de tu reunión con <b>"Subir audio o video"</b>.
-                  </span>
-                </p>
-              )}
-              {captureSystem && (
-                <label className="rec-source">
-                  <span>De dónde sale su audio</span>
-                  <select
-                    value={othersSource}
-                    onChange={(e) => {
-                      if (e.target.value === SCAN) listAudioInputs(true).then(applyInputs, onInputsDenied)
-                      else setOthersSource(e.target.value)
-                    }}
-                  >
-                    {!othersSource && <option value="">Elige un dispositivo…</option>}
-                    {supportsSystemAudio() && <option value={DISPLAY}>Pestaña o pantalla compartida</option>}
-                    {inputs.map((d) => (
-                      <option key={d.deviceId} value={d.deviceId}>
-                        {d.isVirtual ? `Dispositivo virtual: ${d.label}` : d.label}
-                      </option>
-                    ))}
-                    <option value={SCAN}>Buscar dispositivos de audio…</option>
-                  </select>
-                </label>
-              )}
-              {captureSystem && othersSource === DISPLAY && (
-                <p className="callout is-info">
-                  <Monitor className="icon" size={16} aria-hidden="true" />
-                  <span>Chrome te pedirá qué compartir: elige la ventana de la reunión o la pantalla completa y activa <b>"Compartir audio"</b>.</span>
-                </p>
-              )}
-              {captureSystem && othersSource !== DISPLAY && (
-                <p className="callout is-info">
-                  <AudioLines className="icon" size={16} aria-hidden="true" />
-                  <span>
-                    {inputs.some((d) => d.isVirtual)
-                      ? 'Envía el audio de la reunión a ese dispositivo'
-                      : 'Opción avanzada: instala un dispositivo virtual (BlackHole en Mac, VB-Cable en Windows) y envía ahí el audio de la reunión'}
-                    {' '}(en Mac, con un "Dispositivo de salida múltiple" para seguir escuchando). Usa audífonos para no grabar dos veces a los demás.
-                  </span>
+                  <span>Para grabar también una llamada usa Chrome o Edge, o sube la grabación después</span>
                 </p>
               )}
               <p className="callout is-warn">
@@ -225,8 +147,8 @@ export function RecorderPanel({ projectId }: { projectId: string }) {
                 <span className="rec-timer num" role="timer">{formatClock(elapsed)}</span>
               </div>
               <div className="meters">
-                <LevelMeter label="Yo" icon={Mic} level={shown(levels.mic)} />
-                {recordingSystem && <LevelMeter label="Ellos" icon={Users} level={shown(levels.sys)} />}
+                <LevelMeter label="Tú" icon={Mic} level={shown(levels.mic)} />
+                {recordingSystem && <LevelMeter label="Llamada" icon={Users} level={shown(levels.sys)} />}
               </div>
               <p className="hint num">{uploaded} {uploaded === 1 ? 'tramo con voz subido' : 'tramos con voz subidos'}</p>
               <RecordingNotices />

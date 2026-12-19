@@ -202,6 +202,43 @@
   .accordion-panel, .accordion-chevron { transition: none; }
 }
 
+/* ---------- Meetings home ---------- */
+.meetings-home { max-width: 820px; margin: 0 auto; border-radius: var(--radius-lg); }
+.meetings-home.is-drag-over { outline: 2px dashed var(--accent); outline-offset: 8px; }
+.home-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 20px; }
+.home-action {
+  display: flex; align-items: center; gap: 14px; min-height: 84px; padding: 18px; text-align: left;
+  border-radius: var(--radius-lg); cursor: pointer; width: 100%;
+}
+.home-action .home-action-icon {
+  flex: none; display: grid; place-items: center; width: 48px; height: 48px; border-radius: 14px;
+  color: var(--accent-text); background: var(--accent-soft);
+}
+button.home-action .home-action-icon { background: oklch(1 0 0 / 0.22); color: var(--on-accent); }
+.home-action-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.home-action-text strong { font-size: 1rem; line-height: 1.25; }
+.home-action-text span { font-size: 0.8125rem; opacity: 0.85; font-weight: 450; }
+label.home-action { color: var(--text); background: var(--surface); border: 1px solid var(--border-strong); box-shadow: var(--shadow-xs); }
+label.home-action:hover { border-color: var(--accent); }
+label.home-action:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
+label.home-action:has(input:disabled) { opacity: 0.55; cursor: not-allowed; }
+.home-progress { display: flex; align-items: flex-start; gap: 14px; margin-bottom: 20px; padding: 16px 20px; }
+.home-progress > .icon { color: var(--accent-text); margin-top: 2px; }
+.home-progress-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.home-progress-track { display: block; height: 8px; margin-top: 8px; border-radius: 999px; background: var(--surface-3); overflow: hidden; }
+.home-progress-fill { display: block; height: 100%; border-radius: inherit; background: var(--accent); transition: width var(--dur-base) var(--ease-out); }
+.meetings-home > .callout { margin-bottom: 20px; }
+.home-list-head { align-items: flex-end; }
+.home-filter { display: flex; align-items: center; gap: 8px; font-size: 0.875rem; font-weight: 600; color: var(--muted); }
+.home-filter > span { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.home-filter select { min-height: 36px; max-width: 220px; }
+@media (max-width: 560px) {
+  .home-actions { grid-template-columns: 1fr; }
+  .home-list-head { align-items: stretch; flex-direction: column; }
+  .home-filter { justify-content: space-between; }
+  .home-filter select { flex: 1; max-width: none; }
+}
+
 /* ---------- Record shortcut ---------- */
 .record-view { max-width: 820px; margin: 0 auto; }
 .record-view .page-sub { max-width: 65ch; }
@@ -209,8 +246,17 @@
 .record-project label { font-weight: 600; font-size: 0.875rem; }
 .record-project .inline-form { margin: 4px 0 0; }
 .record-project .inline-form > input { flex: 1 1 180px; min-width: 0; }
+.record-project-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.record-project-name { display: inline-flex; align-items: baseline; gap: 6px; min-width: 0; }
+.record-project-toggle { flex: none; }
+.record-project-picker { display: flex; flex-direction: column; gap: 8px; }
+.record-project-controls { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.record-project-controls select { flex: 1 1 220px; min-width: 0; }
 @media (max-width: 560px) {
   .record-project .inline-form > input { flex-basis: 100%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .home-progress-fill { transition: none; }
 }
 
 /* ---------- Delete with undo ---------- */

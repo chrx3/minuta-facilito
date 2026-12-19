@@ -1,4 +1,5 @@
 import type { Meeting, Task } from './client'
+import { speakerDisplayLabel } from './format'
 import type { Transcript } from '../components/useMeetingPlayer'
 
 type MinutaInput = {
@@ -34,8 +35,8 @@ export function minutaMarkdown({ meeting, projectName, decisions, tasks, transcr
 
   const turns = transcript.turns ?? []
   if (withTranscript && turns.length) {
-    const names = new Map((transcript.speakers ?? []).map((s) => [s.label, s.probableName ?? s.label]))
-    lines.push('', '## Transcripción', '', ...turns.map((t) => `**${names.get(t.speaker) ?? t.speaker}** (${t.time}): ${t.text}`))
+    const names = new Map((transcript.speakers ?? []).map((s) => [s.label, speakerDisplayLabel(s.probableName ?? s.label)]))
+    lines.push('', '## Transcripción', '', ...turns.map((t) => `**${speakerDisplayLabel(names.get(t.speaker) ?? t.speaker)}** (${t.time}): ${t.text}`))
   }
   lines.push('', '---', '_Minuta generada con Minuta Facilito._')
   return lines.join('\n')

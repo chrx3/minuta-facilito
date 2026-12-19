@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useReducedMotion } from 'motion/react'
 import { getUrl, list } from 'aws-amplify/storage'
 import type { Track } from '../lib/audio'
+import { speakerDisplayLabel } from '../lib/format'
 
 export type Transcript = {
   speakers?: { label: string; probableName: string | null }[]
@@ -20,7 +21,7 @@ export function segmentTurns(segments: { startMs: number; track?: Track | null; 
     .map((s) => {
       const seconds = Math.floor(s.startMs / 1000)
       const time = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`
-      return { time, speaker: s.track === 'mic' ? 'Yo' : 'Ellos', text: s.text! }
+      return { time, speaker: s.track === 'mic' ? 'Tú' : 'Llamada', text: s.text! }
     })
 }
 
@@ -94,7 +95,7 @@ export function useMeetingPlayer({ meetingId, meetingDate, transcript, status }:
   }, [meetingId, meetingDate, attempt, status])
 
   const speakerName = useMemo(
-    () => new Map((transcript.speakers ?? []).map((s) => [s.label, s.probableName ?? s.label])),
+    () => new Map((transcript.speakers ?? []).map((s) => [s.label, speakerDisplayLabel(s.probableName ?? s.label)])),
     [transcript.speakers],
   )
   const turns = useMemo(

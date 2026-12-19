@@ -100,11 +100,6 @@
   padding: 28px; box-shadow: var(--shadow-md); display: flex; flex-direction: column; gap: 18px;
 }
 .auth-card h2 { font-size: 1.25rem; }
-.demo-login { display: flex; flex-direction: column; gap: 10px; }
-.demo-login button { width: 100%; }
-.demo-login .hint { text-align: center; }
-.auth-divider { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 0.8125rem; }
-.auth-divider::before, .auth-divider::after { content: ''; flex: 1; height: 1px; background: var(--border); }
 
 /* Illustrative mini board on the login screen */
 .hero-board {

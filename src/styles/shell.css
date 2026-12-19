@@ -36,6 +36,33 @@
   flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%;
   font-size: 0.8125rem; font-weight: 650; color: var(--accent-text); background: var(--accent-soft);
 }
+.user-menu-wrap { position: relative; flex: none; }
+.avatar.user-menu-trigger {
+  position: relative; min-height: 0; padding: 0 14px 0 10px; width: auto; border-radius: 999px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 2px;
+  font-size: 0.8125rem; font-weight: 650; color: var(--accent-text); background: var(--accent-soft); border: 1px solid transparent;
+  cursor: pointer;
+}
+.avatar.user-menu-trigger:hover:not(:disabled) { background: var(--accent-soft-strong); }
+.user-menu-chevron { color: var(--accent-text); opacity: 0.75; }
+.user-menu {
+  position: absolute; top: calc(100% + 8px); right: 0; z-index: 60; width: min(280px, calc(100vw - 32px));
+  padding: 6px; border-radius: 14px; background: var(--surface); border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-lg);
+}
+.user-menu-email {
+  padding: 8px 10px 6px; font-size: 0.8125rem; font-weight: 600; color: var(--text);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.user-menu-item {
+  width: 100%; min-height: 38px; justify-content: flex-start; padding: 8px 10px; border-radius: 9px;
+  font-size: 0.875rem; font-weight: 550; color: var(--text); background: transparent; border-color: transparent; box-shadow: none;
+  text-align: left; cursor: pointer;
+}
+.user-menu-item:hover:not(:disabled), .user-menu-item:focus-visible { background: var(--surface-2); }
+.user-menu-item .icon { color: var(--muted); }
+.user-menu-item-danger { color: var(--danger); }
+.user-menu-item-danger .icon { color: var(--danger); }
 
 .content {
   width: 100%; max-width: var(--content-max); margin: 0 auto; flex: 1;

@@ -1,5 +1,5 @@
 import { AudioLines, Pause, Play, RotateCw } from 'lucide-react'
-import { formatClock } from '../lib/format'
+import { formatClock, speakerDisplayLabel } from '../lib/format'
 import { Skeleton } from './ui/Skeleton'
 import { AUDIO_RETENTION_DAYS, useMeetingPlayer, type MeetingPlayerState, type Transcript } from './useMeetingPlayer'
 
@@ -62,7 +62,7 @@ export function MeetingPlayerBar({ player }: { player: MeetingPlayerState }) {
               <span>{formatClock(Math.floor(positionMs / 1000))}</span>
               {currentTrack && (
                 <span className="player-now">
-                  <span className="player-now-word">Hablando:</span> <span className={`speaker-chip ${currentTrack === 'mic' ? 'is-me' : 'is-them'}`}>{currentTrack === 'mic' ? 'Yo' : 'Ellos'}</span>
+                  <span className="player-now-word">Hablando:</span> <span className={`speaker-chip ${currentTrack === 'mic' ? 'is-me' : 'is-them'}`}>{currentTrack === 'mic' ? 'Tú' : 'Llamada'}</span>
                 </span>
               )}
               <span>{formatClock(Math.floor(totalMs / 1000))}</span>
@@ -92,8 +92,8 @@ export function MeetingTranscript({ player, raw = false }: { player: MeetingPlay
       <div className="player-head">
         <h3><AudioLines className="icon" size={18} aria-hidden="true" />Transcripción</h3>
         <p className="speaker-legend meta">
-          <span><span className="speaker-chip is-me">Yo</span> tu micrófono</span>
-          <span><span className="speaker-chip is-them">Ellos</span> los demás participantes</span>
+          <span><span className="speaker-chip is-me">Tú</span> tu micrófono</span>
+          <span><span className="speaker-chip is-them">Llamada</span> los demás participantes</span>
         </p>
         {raw && <p className="meta player-note">Reunión larga: la transcripción se muestra tal como se transcribió, sin separar a cada persona.</p>}
       </div>
@@ -101,13 +101,13 @@ export function MeetingTranscript({ player, raw = false }: { player: MeetingPlay
       {turns.length > 0 ? (
         <ol className={`turns player-turns${hasAudio ? ' is-seekable' : ''}`} ref={turnsRef} aria-label="Transcripción de la reunión">
           {turns.map((turn, i) => {
-            const isMe = turn.speaker === 'Yo'
-            const name = isMe ? 'Yo' : (speakerName.get(turn.speaker) ?? turn.speaker)
+            const isMe = turn.speaker === 'Yo' || turn.speaker === 'Tú'
+            const name = isMe ? 'Tú' : speakerDisplayLabel(speakerName.get(turn.speaker) ?? turn.speaker)
             const body = (
               <>
                 <span className="meta turn-time num">{turn.time}</span>
                 <span className="turn-body">
-                  <span className={`speaker-chip ${isMe ? 'is-me' : 'is-them'}`} title={isMe ? 'Tu micrófono' : 'Ellos: los demás participantes'}>{name}</span>
+                  <span className={`speaker-chip ${isMe ? 'is-me' : 'is-them'}`} title={isMe ? 'Tu micrófono' : 'Llamada: los demás participantes'}>{name}</span>
                   {' '}{turn.text}
                 </span>
               </>

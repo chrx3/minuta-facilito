@@ -6,6 +6,7 @@ import { Amplify } from 'aws-amplify';
 import { generateClient } from 'aws-amplify/data';
 import { getAmplifyDataClientConfig } from '@aws-amplify/backend/function/runtime';
 import { env } from '$amplify/env/speak-meeting';
+import { isOwner } from '../shared/owner';
 import type { Schema } from '../../data/resource';
 import { collect } from '../shared/paging';
 
@@ -61,13 +62,12 @@ function script(
 export const handler: AppSyncResolverHandler<Args, Result> = async (event) => {
   const caller = event.identity as { sub?: string; username?: string } | null;
   if (!caller?.sub || !caller.username) return { ok: false, error: 'No autenticado' };
-  const storedOwner = `${caller.sub}::${caller.username}`;
 
   const { data: meeting } = await client.models.Meeting.get(
     { id: event.arguments.meetingId },
     { selectionSet: ['id', 'owner', 'status', 'title', 'summary', 'decisions'] },
   );
-  if (!meeting || (meeting.owner !== caller.sub && meeting.owner !== storedOwner)) return { ok: false, error: 'Reunión no encontrada' };
+  if (!meeting || !isOwner(meeting.owner, caller.sub, caller.username)) return { ok: false, error: 'Reunión no encontrada' };
   if (meeting.status !== 'DONE') return { ok: false, error: 'La minuta todavía no está lista' };
 
   const tasks = await collect((nextToken) =>

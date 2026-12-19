@@ -17,9 +17,10 @@ export function setDataClient(dataClient: DataClient) {
   client = dataClient;
 }
 
-// The data client may return the owner as "<sub>" or as the stored "<sub>::<username>".
+// The data client returns the owner as the username alone, or as the stored "<sub>::<username>".
 function isOwnedBy(owner: string | null | undefined, principal: Principal) {
-  return !!owner && (owner === principal.ownerKey || owner === principal.ownerKey.split('::')[0]);
+  const [sub, username] = principal.ownerKey.split('::');
+  return !!owner && (owner === principal.ownerKey || owner === username || owner === sub);
 }
 
 type Task = Schema['Task']['type'];

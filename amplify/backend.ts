@@ -101,7 +101,7 @@ startFn.addToRolePolicy(new iam.PolicyStatement({ actions: ['s3:PutObject'], res
 const userPool = backend.auth.resources.userPool;
 for (const fn of [backend.startProcessing, backend.liveTranscribe]) {
   fn.addEnvironment('USER_POOL_ID', userPool.userPoolId);
-  fn.resources.lambda.addToRolePolicy(new iam.PolicyStatement({ actions: ['cognito-idp:ListUsers'], resources: [userPool.userPoolArn] }));
+  fn.resources.lambda.addToRolePolicy(new iam.PolicyStatement({ actions: ['cognito-idp:AdminGetUser'], resources: [userPool.userPoolArn] }));
 }
 // An uploaded file starts its processing on arrival (see start-processing): it reads the file's metadata.
 startFn.addToRolePolicy(new iam.PolicyStatement({ actions: ['s3:GetObject'], resources: [bucket.arnForObjects('meetings/*/source/*')] }));

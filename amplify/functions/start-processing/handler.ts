@@ -8,7 +8,7 @@ import { env } from '$amplify/env/start-processing';
 import type { Schema } from '../../data/resource';
 import { MAX_MEETINGS_PER_DAY, manifestKey, sourcePrefix } from '../shared/models';
 import { collect } from '../shared/paging';
-import { storedOwner as resolveOwner } from '../shared/owner';
+import { isOwner, storedOwner as resolveOwner } from '../shared/owner';
 
 const { resourceConfig, libraryOptions } = await getAmplifyDataClientConfig(env);
 Amplify.configure(resourceConfig, libraryOptions);
@@ -80,14 +80,13 @@ async function startProcessing(event: AppSyncResolverEvent<Args>): Promise<Resul
   const { meetingId, identityId, timeZone } = event.arguments;
   const caller = event.identity as { sub?: string; username?: string } | null;
   if (!caller?.sub || !caller.username) return { ok: false, error: 'No autenticado' };
-  // Owner-based auth stores "<sub>::<username>" in DynamoDB, but the data client returns only "<sub>".
+  // Owner-based auth stores "<sub>::<username>" in DynamoDB; the data client returns only the username.
   const storedOwner = `${caller.sub}::${caller.username}`;
   if (!/^[\w-]+:[\w-]+$/.test(identityId)) return { ok: false, error: 'identityId inválido' };
 
   const { data: meeting, errors } = await client.models.Meeting.get({ id: meetingId });
   if (errors) console.error('Meeting.get failed', JSON.stringify(errors));
-  const ownedByCaller = meeting?.owner === caller.sub || meeting?.owner === storedOwner;
-  if (!meeting || !ownedByCaller) return { ok: false, error: 'Reunión no encontrada' };
+  if (!meeting || !isOwner(meeting.owner, caller.sub, caller.username)) return { ok: false, error: 'Reunión no encontrada' };
   return startPipeline(meeting, { meetingId, identityId, storedOwner, sub: caller.sub, timeZone });
 }
 

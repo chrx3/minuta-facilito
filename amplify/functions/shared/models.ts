@@ -13,7 +13,7 @@ export const SUMMARY_MODEL_ID = 'openai.gpt-oss-120b-1:0';
 export const MAX_MEETING_HOURS = 12;
 // Blocks last at least 2 s, so 12 hours stay well under this. It only bounds loops over a meeting's segments.
 export const MAX_CHUNKS_PER_MEETING = 25_000;
-// Set to 50 so judges sharing the public demo account do not run out, while capping Bedrock spend.
+// Caps Bedrock spend if an account is misused; no real person processes 50 meetings a day.
 export const MAX_MEETINGS_PER_DAY = 50;
 
 export type Track = 'mic' | 'sys';

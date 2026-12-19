@@ -8,7 +8,6 @@ import { chatAgent } from '../functions/chat-agent/resource';
 import { transcribeVoice } from '../functions/transcribe-voice/resource';
 import { liveTranscribe } from '../functions/live-transcribe/resource';
 import { transcribeChunk } from '../functions/transcribe-chunk/resource';
-import { demoReset } from '../functions/demo-reset/resource';
 import { speakMeeting } from '../functions/speak-meeting/resource';
 import { prepareAudio } from '../functions/prepare-audio/resource';
 
@@ -19,7 +18,7 @@ const schema = a.schema({
       description: a.string(),
       meetings: a.hasMany('Meeting', 'projectId'),
       tasks: a.hasMany('Task', 'projectId'),
-      // Explicit so the demo reset (IAM) can create sample projects on behalf of the demo account.
+      // Explicit so backend functions (IAM) can write records on behalf of their owner.
       owner: a.string(),
     })
     .authorization((allow) => [allow.owner()]),
@@ -37,7 +36,7 @@ const schema = a.schema({
       transcript: a.json(),
       errorMessage: a.string(),
       tasks: a.hasMany('Task', 'meetingId'),
-      // Explicit so the demo reset (IAM) can create sample meetings on behalf of the demo account.
+      // Explicit so backend functions (IAM) can write records on behalf of their owner.
       owner: a.string(),
     })
     .authorization((allow) => [allow.owner()]),
@@ -183,7 +182,6 @@ const schema = a.schema({
   // Saves each block's text as a TranscriptSegment, which the minuta then reads.
   allow.resource(transcribeChunk).to(['query', 'mutate']),
   allow.resource(prepareAudio).to(['mutate']),
-  allow.resource(demoReset),
   allow.resource(speakMeeting).to(['query']),
 ]);
 

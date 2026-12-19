@@ -22,7 +22,6 @@ import { chatSend } from './functions/chat-send/resource';
 import { chatAgent } from './functions/chat-agent/resource';
 import { transcribeVoice } from './functions/transcribe-voice/resource';
 import { liveTranscribe } from './functions/live-transcribe/resource';
-import { demoReset } from './functions/demo-reset/resource';
 import { speakMeeting } from './functions/speak-meeting/resource';
 import { prepareAudio } from './functions/prepare-audio/resource';
 import { SUMMARY_MODEL_ID, TRANSCRIBE_MODEL_ID } from './functions/shared/models';
@@ -40,7 +39,6 @@ const backend = defineBackend({
   chatAgent,
   transcribeVoice,
   liveTranscribe,
-  demoReset,
   speakMeeting,
   prepareAudio,
 });
@@ -236,30 +234,6 @@ mcpStage.defaultRouteSettings = { throttlingRateLimit: 10, throttlingBurstLimit:
 
 backend.addOutput({
   custom: { pipelineArn: pipeline.stateMachineArn, mcpUrl: `${mcpApi.apiEndpoint}/mcp` },
-});
-
-// --- Public demo account: its password and data are put back on a schedule (see functions/demo-reset) ---
-const demoFn = backend.demoReset.resources.lambda;
-const userPool = backend.auth.resources.userPool;
-backend.demoReset.addEnvironment('USER_POOL_ID', userPool.userPoolId);
-demoFn.addToRolePolicy(
-  new iam.PolicyStatement({
-    actions: [
-      'cognito-idp:AdminGetUser',
-      'cognito-idp:AdminCreateUser',
-      'cognito-idp:AdminEnableUser',
-      'cognito-idp:AdminSetUserPassword',
-      'cognito-idp:AdminUpdateUserAttributes',
-    ],
-    resources: [userPool.userPoolArn],
-  }),
-);
-const demoStack = Stack.of(demoFn);
-// A single schedule, so two resets never overlap: the handler also puts the sample data back once a day.
-new events.Rule(demoStack, 'DemoAccountRestore', {
-  description: 'Restores the demo account every 10 minutes and its sample data once a day',
-  schedule: events.Schedule.rate(Duration.minutes(10)),
-  targets: [new eventTargets.LambdaFunction(demoFn, { retryAttempts: 0 })],
 });
 
 // --- Listening to a minuta: Amazon Polly, with each synthesized text kept in the audio bucket ---

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { AudioLines, Bot, CalendarDays, ChevronLeft, CircleCheck, FileQuestion, FileText, FolderKanban, Gavel, LoaderCircle, Mic, Square, Timer, X } from 'lucide-react'
 import { motion } from 'motion/react'
 import { client, type Meeting, type Task } from '../lib/client'
@@ -9,7 +9,7 @@ import { LiveTranscript } from './LiveTranscript'
 import { MeetingRetry } from './MeetingRetry'
 import { liveTurns, useLiveSegments } from './useLiveSegments'
 import { MeetingPlayerBar, MeetingTranscript } from './MeetingPlayer'
-import { useMeetingPlayer, type Transcript } from './useMeetingPlayer'
+import { segmentTurns, useMeetingPlayer, type Transcript } from './useMeetingPlayer'
 import { ProposedTasks } from './ProposedTasks'
 import { MeetingActions } from './MeetingActions'
 import { RecordingNotices } from './RecordingNotices'
@@ -37,8 +37,8 @@ const MEETING_SUGGESTIONS = [
   'Asigna las propuestas sin responsable a mí',
 ]
 
-// The pipeline gives up after 15 minutes: a meeting still processing well past that was left behind.
-const STUCK_AFTER_MS = 21 * 60_000
+// The pipeline gives up after 3 hours: a meeting still processing well past that was left behind.
+const STUCK_AFTER_MS = 201 * 60_000
 
 const FOCUSABLE = 'button:not(:disabled), textarea:not(:disabled), input:not(:disabled), select:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])'
 
@@ -132,11 +132,10 @@ function MeetingDetail({ meeting, projectName, tasks, onBack, onOpenBoard }: {
   const agentTriggerRef = useRef<HTMLButtonElement>(null)
   const agentDrawerRef = useRef<HTMLElement>(null)
 
-  const transcript = parseJson<Transcript>(meeting.transcript, {})
+  const stored = useMemo(() => parseJson<Transcript>(meeting.transcript, {}), [meeting.transcript])
   const decisions = (meeting.decisions ?? []).filter((d): d is string => Boolean(d))
   const done = meeting.status === 'DONE'
   const meetingDate = meeting.startedAt ?? meeting.createdAt
-  const player = useMeetingPlayer({ meetingId: meeting.id, meetingDate, transcript, status: meeting.status })
   const showRecording = meeting.status !== 'RECORDING'
   const failed = meeting.status === 'ERROR'
   const processing = meeting.status === 'PROCESSING'
@@ -144,7 +143,13 @@ function MeetingDetail({ meeting, projectName, tasks, onBack, onOpenBoard }: {
   // (also when the meeting is being recorded on another device, such as the desktop app).
   // A meeting whose minuta failed keeps that draft: it is all the transcript there is.
   const live = meeting.status === 'RECORDING' || processing || failed
-  const segments = useLiveSegments(live ? meeting.id : null)
+  // A transcript too long to keep in the meeting is rebuilt from its segments (see summarize-meeting).
+  const segments = useLiveSegments(live || stored.fromSegments ? meeting.id : null)
+  const transcript = useMemo(
+    () => (stored.fromSegments ? { ...stored, turns: segmentTurns(segments) } : stored),
+    [stored, segments],
+  )
+  const player = useMeetingPlayer({ meetingId: meeting.id, meetingDate, transcript, status: meeting.status })
 
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {

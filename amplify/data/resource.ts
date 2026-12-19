@@ -10,6 +10,7 @@ import { liveTranscribe } from '../functions/live-transcribe/resource';
 import { transcribeChunk } from '../functions/transcribe-chunk/resource';
 import { demoReset } from '../functions/demo-reset/resource';
 import { speakMeeting } from '../functions/speak-meeting/resource';
+import { prepareAudio } from '../functions/prepare-audio/resource';
 
 const schema = a.schema({
   Project: a
@@ -179,7 +180,9 @@ const schema = a.schema({
   allow.resource(chatAgent),
   allow.resource(transcribeVoice),
   allow.resource(liveTranscribe),
-  allow.resource(transcribeChunk).to(['query']),
+  // Saves each block's text as a TranscriptSegment, which the minuta then reads.
+  allow.resource(transcribeChunk).to(['query', 'mutate']),
+  allow.resource(prepareAudio).to(['mutate']),
   allow.resource(demoReset),
   allow.resource(speakMeeting).to(['query']),
 ]);

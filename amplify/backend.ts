@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { defineBackend } from '@aws-amplify/backend';
 import { Duration, Stack } from 'aws-cdk-lib';
 import * as apigw from 'aws-cdk-lib/aws-apigatewayv2';
@@ -5,6 +6,7 @@ import * as events from 'aws-cdk-lib/aws-events';
 import * as eventTargets from 'aws-cdk-lib/aws-events-targets';
 import { HttpLambdaIntegration } from 'aws-cdk-lib/aws-apigatewayv2-integrations';
 import * as iam from 'aws-cdk-lib/aws-iam';
+import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as sfn from 'aws-cdk-lib/aws-stepfunctions';
 import * as tasks from 'aws-cdk-lib/aws-stepfunctions-tasks';
@@ -22,6 +24,7 @@ import { transcribeVoice } from './functions/transcribe-voice/resource';
 import { liveTranscribe } from './functions/live-transcribe/resource';
 import { demoReset } from './functions/demo-reset/resource';
 import { speakMeeting } from './functions/speak-meeting/resource';
+import { prepareAudio } from './functions/prepare-audio/resource';
 import { SUMMARY_MODEL_ID, TRANSCRIBE_MODEL_ID } from './functions/shared/models';
 
 const backend = defineBackend({
@@ -39,12 +42,14 @@ const backend = defineBackend({
   liveTranscribe,
   demoReset,
   speakMeeting,
+  prepareAudio,
 });
 
 const startFn = backend.startProcessing.resources.lambda;
 const transcribeFn = backend.transcribeChunk.resources.lambda;
 const summarizeFn = backend.summarizeMeeting.resources.lambda;
 const liveFn = backend.liveTranscribe.resources.lambda;
+const prepareFn = backend.prepareAudio.resources.lambda as lambda.Function;
 const bucket = backend.storage.resources.bucket;
 
 // Raw meeting audio is only needed until the minuta is generated.
@@ -93,6 +98,24 @@ startFn.addToRolePolicy(
     conditions: { StringLike: { 's3:prefix': ['meetings/*'] } },
   }),
 );
+startFn.addToRolePolicy(new iam.PolicyStatement({ actions: ['s3:PutObject'], resources: [bucket.arnForObjects('meetings/*/manifest.json')] }));
+// prepare-audio reads the uploaded file and writes the blocks it cuts plus their list.
+prepareFn.addToRolePolicy(new iam.PolicyStatement({ actions: ['s3:GetObject'], resources: [bucket.arnForObjects('meetings/*/source/*')] }));
+prepareFn.addToRolePolicy(
+  new iam.PolicyStatement({
+    actions: ['s3:PutObject'],
+    resources: [bucket.arnForObjects('meetings/*/parts/*'), bucket.arnForObjects('meetings/*/manifest.json')],
+  }),
+);
+// Static ffmpeg build, fetched by scripts/fetch-ffmpeg.sh (Amplify's build runs it; it is not committed).
+// A layer lands under /opt, so the binary is /opt/bin/ffmpeg.
+prepareFn.addLayers(
+  new lambda.LayerVersion(Stack.of(prepareFn), 'FfmpegLayer', {
+    code: lambda.Code.fromAsset(fileURLToPath(new URL('./layers/ffmpeg', import.meta.url))),
+    compatibleArchitectures: [lambda.Architecture.X86_64],
+    description: 'Static ffmpeg for prepare-audio',
+  }),
+);
 backend.startProcessing.addEnvironment('AUDIO_BUCKET', bucket.bucketName);
 // Voice notes: read and delete only the dictated clips, never the meeting audio.
 const voiceNotes = bucket.arnForObjects('meetings/*/voice/*');
@@ -125,16 +148,36 @@ new events.Rule(pipelineStack, 'LiveTranscribeRule', {
   targets: [new eventTargets.LambdaFunction(liveFn, { retryAttempts: 2, maxEventAge: Duration.minutes(10) })],
 });
 
-// --- Step Functions pipeline: transcribe chunks in parallel, then summarize ---
-const transcribeEach = new sfn.Map(pipelineStack, 'TranscribeChunks', {
-  itemsPath: '$.chunks',
-  maxConcurrency: 8,
-  resultPath: '$.segments',
+// --- Step Functions pipeline: cut an uploaded file (if any), transcribe the blocks in parallel, then summarize ---
+// The block list is read from S3 by a distributed Map and each transcript is saved to the table, so nothing that
+// grows with the meeting passes through the state payload (256 KB): meetings of any length fit.
+const prepare = new tasks.LambdaInvoke(pipelineStack, 'PrepareAudio', {
+  lambdaFunction: prepareFn,
+  payload: sfn.TaskInput.fromObject({
+    'meetingId.$': '$.meetingId',
+    'identityId.$': '$.identityId',
+    'bucket.$': '$.bucket',
+    'sourceKey.$': '$.sourceKey',
+  }),
+  payloadResponseOnly: true,
+  resultPath: sfn.JsonPath.DISCARD,
+})
+  // A file the user can fix (no audio, unknown format, too long) is not tried again. States.ALL must come last.
+  .addRetry({ errors: ['AudioError'], maxAttempts: 0 })
+  .addRetry({ errors: ['States.ALL'], maxAttempts: 1, interval: Duration.seconds(5) });
+
+const transcribeEach = new sfn.DistributedMap(pipelineStack, 'TranscribeChunks', {
+  itemReader: new sfn.S3JsonItemReader({ bucket, key: sfn.JsonPath.stringAt('$.manifestKey') }),
+  itemSelector: { 'bucket.$': '$$.Map.Item.Value.bucket', 'key.$': '$$.Map.Item.Value.key', 'owner.$': '$.owner' },
+  maxConcurrency: 16,
+  // One block that still fails after its retries leaves a short gap in the transcript, not a lost meeting.
+  toleratedFailurePercentage: 5,
+  resultPath: sfn.JsonPath.DISCARD,
 }).itemProcessor(
   new tasks.LambdaInvoke(pipelineStack, 'TranscribeChunk', {
     lambdaFunction: transcribeFn,
     payloadResponseOnly: true,
-  }).addRetry({ errors: ['States.ALL'], maxAttempts: 3, interval: Duration.seconds(3), backoffRate: 2 }),
+  }).addRetry({ errors: ['States.ALL'], maxAttempts: 4, interval: Duration.seconds(3), backoffRate: 2 }),
 );
 
 const summarize = new tasks.LambdaInvoke(pipelineStack, 'SummarizeMeeting', {
@@ -143,7 +186,6 @@ const summarize = new tasks.LambdaInvoke(pipelineStack, 'SummarizeMeeting', {
     'meetingId.$': '$.meetingId',
     'owner.$': '$.owner',
     'meetingDate.$': '$.meetingDate',
-    'segments.$': '$.segments',
   }),
   payloadResponseOnly: true,
 }).addRetry({ errors: ['States.ALL'], maxAttempts: 2, interval: Duration.seconds(5), backoffRate: 2 });
@@ -154,12 +196,18 @@ const markFailed = new tasks.LambdaInvoke(pipelineStack, 'MarkMeetingFailed', {
   payloadResponseOnly: true,
 });
 
+prepare.addCatch(markFailed, { resultPath: '$.error' });
 transcribeEach.addCatch(markFailed, { resultPath: '$.error' });
 summarize.addCatch(markFailed, { resultPath: '$.error' });
 
+const transcribeAndSummarize = transcribeEach.next(summarize);
+const definition = new sfn.Choice(pipelineStack, 'UploadedFile?')
+  .when(sfn.Condition.isString('$.sourceKey'), prepare.next(transcribeAndSummarize))
+  .otherwise(transcribeAndSummarize);
+
 const pipeline = new sfn.StateMachine(pipelineStack, 'MeetingPipeline', {
-  definitionBody: sfn.DefinitionBody.fromChainable(transcribeEach.next(summarize)),
-  timeout: Duration.minutes(15),
+  definitionBody: sfn.DefinitionBody.fromChainable(definition),
+  timeout: Duration.hours(3),
   logs: {
     destination: new logs.LogGroup(pipelineStack, 'MeetingPipelineLogs', { retention: logs.RetentionDays.ONE_MONTH }),
     level: sfn.LogLevel.ERROR,

@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { formatClock } from '../lib/format'
 import { EASE_OUT } from '../lib/motion'
 import {
-  MAX_MINUTES,
+  UPLOAD_ACCEPT,
   backgroundCapture,
   isMobileRecorder,
   listAudioInputs,
@@ -46,7 +46,7 @@ export function RecorderPanel({ projectId }: { projectId: string }) {
   // Another project's meeting is recording: this panel shows the form, but it cannot start a second one.
   const busyElsewhere = recording.phase !== 'idle' && recording.projectId !== projectId
   const phase = busyElsewhere ? 'idle' : recording.phase
-  const { elapsed, levels, uploaded, recordingSystem, sent, interrupted } = recording
+  const { elapsed, levels, uploaded, progress, recordingSystem, sent, interrupted } = recording
   const error = formError || (busyElsewhere ? '' : recording.error)
   const segments = useLiveSegments(phase === 'recording' ? recording.meetingId : null)
 
@@ -212,7 +212,7 @@ export function RecorderPanel({ projectId }: { projectId: string }) {
                 <label className="file-button btn-secondary btn-lg">
                   <Upload className="icon" size={18} aria-hidden="true" />
                   Subir audio o video
-                  <input type="file" accept="audio/*,video/*" hidden disabled={busyElsewhere} onChange={(e) => onFile(e.target.files?.[0])} />
+                  <input type="file" accept={UPLOAD_ACCEPT} hidden disabled={busyElsewhere} onChange={(e) => onFile(e.target.files?.[0])} />
                 </label>
               </div>
             </form>
@@ -224,21 +224,11 @@ export function RecorderPanel({ projectId }: { projectId: string }) {
                 <span className="rec-badge"><span className="rec-dot" aria-hidden="true" />Grabando</span>
                 <span className="rec-timer num" role="timer">{formatClock(elapsed)}</span>
               </div>
-              <div
-                className="rec-progress"
-                role="progressbar"
-                aria-label="Tiempo usado del máximo de grabación"
-                aria-valuemin={0}
-                aria-valuemax={MAX_MINUTES * 60}
-                aria-valuenow={elapsed}
-              >
-                <span style={{ transform: `scaleX(${Math.min(1, elapsed / (MAX_MINUTES * 60))})` }} />
-              </div>
               <div className="meters">
                 <LevelMeter label="Yo" icon={Mic} level={shown(levels.mic)} />
                 {recordingSystem && <LevelMeter label="Ellos" icon={Users} level={shown(levels.sys)} />}
               </div>
-              <p className="hint num">{uploaded} {uploaded === 1 ? 'tramo con voz subido' : 'tramos con voz subidos'} · máximo {MAX_MINUTES} minutos</p>
+              <p className="hint num">{uploaded} {uploaded === 1 ? 'tramo con voz subido' : 'tramos con voz subidos'}</p>
               <RecordingNotices />
               <section className="rec-transcript" aria-labelledby="rec-transcript-title">
                 <h4 id="rec-transcript-title"><span className="live-dot" aria-hidden="true" />En vivo</h4>
@@ -263,7 +253,13 @@ export function RecorderPanel({ projectId }: { projectId: string }) {
               <LoaderCircle className="icon spin" size={22} aria-hidden="true" />
               <div>
                 <strong>{phase === 'uploading' ? 'Subiendo audio…' : 'Iniciando la transcripción…'}</strong>
-                <p className="hint num">{phase === 'uploading' ? `${uploaded} ${uploaded === 1 ? 'tramo subido' : 'tramos subidos'}` : 'Un momento, te llevamos a la minuta.'}</p>
+                <p className="hint num">
+                  {phase === 'processing'
+                    ? 'Un momento, te llevamos a la minuta.'
+                    : progress > 0
+                      ? `${Math.floor(progress * 100)} % · no cierres esta página`
+                      : `${uploaded} ${uploaded === 1 ? 'tramo subido' : 'tramos subidos'}`}
+                </p>
               </div>
               <span className="indeterminate" aria-hidden="true" />
             </div>

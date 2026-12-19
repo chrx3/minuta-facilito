@@ -30,3 +30,6 @@ amplifyconfiguration*
 
 # env
 .env*
+
+# ffmpeg for the prepare-audio layer (scripts/fetch-ffmpeg.sh downloads it)
+amplify/layers/ffmpeg/bin/

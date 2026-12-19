@@ -6,7 +6,7 @@ import { generateClient } from 'aws-amplify/data';
 import { getAmplifyDataClientConfig } from '@aws-amplify/backend/function/runtime';
 import { env } from '$amplify/env/live-transcribe';
 import type { Schema } from '../../data/resource';
-import { MAX_CHUNKS_PER_MEETING, MIN_CHUNK_SPEECH_SECONDS, parseChunkKey, segmentId } from '../shared/models';
+import { MIN_CHUNK_SPEECH_SECONDS, parseChunkKey, segmentId } from '../shared/models';
 import { speechSeconds, transcribeWav } from '../shared/voxtral';
 
 const { resourceConfig, libraryOptions } = await getAmplifyDataClientConfig(env);
@@ -24,19 +24,14 @@ function storedOwner(owner: string) {
   return owner.includes('::') ? owner : `${owner}::${owner}`;
 }
 
-async function meetingSegments(meetingId: string) {
-  const all: { id: string; status: string | null; identityId: string | null }[] = [];
-  let nextToken: string | null | undefined;
-  do {
-    const page = await client.models.TranscriptSegment.listTranscriptSegmentByMeetingIdAndStartMs(
-      { meetingId },
-      { selectionSet: ['id', 'status', 'identityId'], limit: 1000, nextToken },
-    );
-    if (page.errors) throw new Error(`TranscriptSegment list failed: ${JSON.stringify(page.errors)}`);
-    all.push(...page.data);
-    nextToken = page.nextToken;
-  } while (nextToken && all.length <= MAX_CHUNKS_PER_MEETING);
-  return all;
+// The identity folder that wrote the meeting's first segment: it owns the meeting's audio.
+async function firstIdentity(meetingId: string) {
+  const page = await client.models.TranscriptSegment.listTranscriptSegmentByMeetingIdAndStartMs(
+    { meetingId },
+    { selectionSet: ['identityId'], limit: 1 },
+  );
+  if (page.errors) throw new Error(`TranscriptSegment list failed: ${JSON.stringify(page.errors)}`);
+  return page.data[0]?.identityId ?? null;
 }
 
 /**
@@ -54,17 +49,17 @@ export const handler = async (event: ObjectCreated) => {
   if (errors) throw new Error(`Meeting.get failed: ${JSON.stringify(errors)}`);
   if (!meeting?.owner || (meeting.status !== 'RECORDING' && meeting.status !== 'PROCESSING')) return;
 
-  const existing = await meetingSegments(meetingId);
+  // Looked up one by one: listing every segment for each new block made long meetings slower with every block.
+  const owner = await firstIdentity(meetingId);
   // The first folder that wrote to a meeting owns its segments: audio dropped by anyone else is ignored.
-  if (existing.some((s) => s.identityId && s.identityId !== identityId)) {
+  if (owner && owner !== identityId) {
     console.warn('Block from another identity ignored', { meetingId });
     return;
   }
   const id = segmentId(meetingId, startMs, track);
-  const current = existing.find((s) => s.id === id);
+  const { data: current } = await client.models.TranscriptSegment.get({ id }, { selectionSet: ['id', 'status'] });
   // DONE, or PENDING in another invocation of a redelivered event.
   if (current && current.status !== 'ERROR') return;
-  if (!current && existing.length >= MAX_CHUNKS_PER_MEETING) return;
 
   const claim = current
     ? await client.models.TranscriptSegment.update({ id, status: 'PENDING' })

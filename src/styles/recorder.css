@@ -40,8 +40,6 @@
 }
 .rec-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--rec); animation: pulse-dot 1.6s ease-out infinite; }
 .rec-timer { font-size: clamp(2.25rem, 7vw, 3.25rem); line-height: 1; font-weight: 600; letter-spacing: -0.03em; }
-.rec-progress { height: 4px; border-radius: 999px; background: var(--surface-3); overflow: hidden; }
-.rec-progress > span { display: block; height: 100%; background: var(--rec); transform-origin: left; transition: transform 1s linear; }
 
 .meters { display: flex; flex-direction: column; gap: 10px; }
 .meter-row { display: flex; align-items: center; gap: 12px; }
@@ -79,7 +77,7 @@
   .recorder.is-recording { animation: none; }
   .rec-dot { animation: none; }
   .indeterminate::after { animation: none; width: 100%; opacity: 0.5; }
-  .rec-progress > span, .meter-off { transition: none; }
+  .meter-off { transition: none; }
 }
 
 .rec-source { display: flex; flex-direction: column; gap: 6px; font-size: 0.8125rem; color: var(--muted); }

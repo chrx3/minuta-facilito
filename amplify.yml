@@ -4,6 +4,7 @@ backend:
     preBuild:
       commands:
         - nvm install 22 && nvm use 22
+        - bash scripts/fetch-ffmpeg.sh
     build:
       commands:
         # npm ci rejects the bundled dependencies of @aws-amplify/data-construct; npm install still follows the lock file

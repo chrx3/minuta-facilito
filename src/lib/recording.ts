@@ -4,11 +4,12 @@ import { uploadData } from 'aws-amplify/storage'
 import { client } from './client'
 import {
   MAX_MEETINGS_PER_DAY,
-  MAX_MINUTES,
+  MAX_RECORDING_HOURS,
+  MAX_UPLOAD_BYTES,
   MeetingRecorder,
   chunkPath,
-  fileToChunks,
   isMobileRecorder,
+  sourcePath,
   type Chunk,
   type SystemSource,
   type Track,
@@ -30,6 +31,8 @@ export type RecordingState = {
   elapsed: number
   levels: Record<Track, number>
   uploaded: number
+  /** Share of an uploaded file already sent, from 0 to 1. */
+  progress: number
   recordingSystem: boolean
   notice: string
   /** Audio that was not recorded (the system paused the microphone). */
@@ -75,6 +78,7 @@ const IDLE: RecordingState = {
   elapsed: 0,
   levels: { mic: 0, sys: 0 },
   uploaded: 0,
+  progress: 0,
   recordingSystem: false,
   notice: '',
   pausedNotice: '',
@@ -221,7 +225,8 @@ async function finish(durationSec: number) {
   set({ phase: 'uploading' })
   await Promise.all(s.uploads)
   set({ phase: 'processing' })
-  await client.models.Meeting.update({ id: s.meetingId, durationSec })
+  // An uploaded file's length is known only once the backend reads it, and it writes it then.
+  if (durationSec) await client.models.Meeting.update({ id: s.meetingId, durationSec })
   const { data, errors } = await client.mutations.processMeeting({ meetingId: s.meetingId, identityId: s.identityId, timeZone: userTimeZone() })
   if (!data?.ok) throw new Error(data?.error ?? errors?.[0]?.message ?? 'No se pudo iniciar el procesamiento')
   saveInterrupted(null)
@@ -273,7 +278,7 @@ function startBackground() {
   const tick = () => {
     const elapsed = elapsedNow()
     if (elapsed !== state.elapsed) set({ elapsed })
-    if (elapsed >= MAX_MINUTES * 60) void stopRecording()
+    if (elapsed >= MAX_RECORDING_HOURS * 3600) void stopRecording()
   }
   const timer = setInterval(tick, 1000)
 
@@ -379,17 +384,29 @@ export async function stopRecording() {
   }
 }
 
+/**
+ * Sends a file as it is, whatever its format or length: the backend converts it with ffmpeg and cuts it into
+ * blocks. Nothing is decoded here, so a two-hour recording does not fill the browser's memory.
+ */
 export async function uploadRecordingFile(projectId: string, title: string, file: File) {
   if (state.phase !== 'idle') return
   set({ error: '' })
   try {
+    if (file.size > MAX_UPLOAD_BYTES) throw new Error('El archivo pesa más de 5 GB, el máximo que puedes subir.')
+    if (file.size === 0) throw new Error('El archivo está vacío.')
     await assertQuotaLeft()
-    set({ phase: 'uploading', projectId })
-    const { chunks, durationSec } = await fileToChunks(file)
-    if (chunks.length === 0) throw new Error('No se detectó voz en el archivo.')
+    set({ phase: 'uploading', projectId, progress: 0 })
     await createMeeting(projectId, title || file.name.replace(/\.[^.]+$/, ''))
-    chunks.forEach(upload)
-    await finish(durationSec)
+    const s = session!
+    await uploadData({
+      path: sourcePath(s.identityId, s.meetingId, file.name),
+      data: file,
+      options: {
+        contentType: file.type || 'application/octet-stream',
+        onProgress: ({ transferredBytes, totalBytes }) => set({ progress: totalBytes ? transferredBytes / totalBytes : 0 }),
+      },
+    }).result
+    await finish(0)
   } catch (err) {
     reset(err instanceof Error ? err.message : String(err))
   }

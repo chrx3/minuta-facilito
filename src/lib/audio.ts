@@ -1,5 +1,10 @@
 export const TARGET_RATE = 16000
-export const MAX_MINUTES = 60
+/** Mirrors MAX_MEETING_HOURS in amplify/functions/shared/models.ts: past any real meeting, a recording stops by itself. */
+export const MAX_RECORDING_HOURS = 12
+export const MAX_UPLOAD_BYTES = 5 * 1024 ** 3
+// What the file picker offers. The backend reads anything ffmpeg can (it is not limited to this list);
+// the extensions are there because some systems label these files without an audio/video type.
+export const UPLOAD_ACCEPT = 'audio/*,video/*,.m4a,.mp3,.wav,.aac,.ogg,.oga,.opus,.flac,.amr,.wma,.aiff,.aif,.caf,.3gp,.webm,.mp4,.mov,.mkv,.avi'
 /** Mirrors MAX_MEETINGS_PER_DAY in amplify/functions/shared/models.ts, which the backend enforces. */
 export const MAX_MEETINGS_PER_DAY = 50
 const SILENCE_RMS = 0.004
@@ -22,6 +27,12 @@ const BLOCK_GAP_SECONDS = 0.3
 export type Track = 'mic' | 'sys'
 // startMs: offset from the start of the recording.
 export type Chunk = { startMs: number; track: Track; wav: Blob }
+
+/** Where an uploaded file goes, with its name reduced to safe characters (the extension tells ffmpeg nothing it needs). */
+export function sourcePath(identityId: string, meetingId: string, fileName: string) {
+  const safe = fileName.normalize('NFKD').replace(/[^\w.-]+/g, '_').replace(/^\.+/, '').slice(-120) || 'audio'
+  return `meetings/${identityId}/${meetingId}/source/${safe}`
+}
 
 export function chunkPath(identityId: string, meetingId: string, chunk: Pick<Chunk, 'startMs' | 'track'>) {
   return `meetings/${identityId}/${meetingId}/${String(chunk.startMs).padStart(9, '0')}-${chunk.track}.wav`
@@ -873,31 +884,6 @@ export class MeetingRecorder {
     this.streams = []
     if (this.ctx && this.ctx.state !== 'closed') await this.ctx.close()
   }
-}
-
-/** Decodes an uploaded audio/video file into 16 kHz mono speech segments (treated as the "Ellos" track). */
-export async function fileToChunks(file: File): Promise<{ chunks: Chunk[]; durationSec: number }> {
-  const decoder = new AudioContext()
-  const decoded = await decoder.decodeAudioData(await file.arrayBuffer())
-  await decoder.close()
-  if (decoded.duration > MAX_MINUTES * 60) throw new Error(`El archivo supera los ${MAX_MINUTES} minutos permitidos.`)
-
-  const offline = new OfflineAudioContext(1, Math.ceil(decoded.duration * TARGET_RATE), TARGET_RATE)
-  const source = offline.createBufferSource()
-  source.buffer = decoded
-  source.connect(offline.destination)
-  source.start()
-  const rendered = (await offline.startRendering()).getChannelData(0)
-
-  const chunks: Chunk[] = []
-  const merger = new TurnMerger((chunk) => chunks.push(chunk))
-  const segmenter = new SpeechSegmenter(TARGET_RATE, (startMs, samples) => {
-    if (!isSilent(samples)) merger.add('sys', startMs, samples)
-  })
-  segmenter.push(rendered)
-  segmenter.flush()
-  merger.flush()
-  return { chunks, durationSec: Math.round(decoded.duration) }
 }
 
 // ---------- Voice notes for the assistant ----------

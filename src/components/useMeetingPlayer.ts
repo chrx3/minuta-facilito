@@ -8,6 +8,20 @@ export type Transcript = {
   turns?: { time: string; speaker: string; text: string }[]
   /** A long meeting: the turns are the automatic transcription as it came, by track, not rewritten for the minuta. */
   raw?: boolean
+  /** Too long to keep in the meeting: the turns come from its TranscriptSegments. */
+  fromSegments?: boolean
+}
+
+/** The raw transcript from the meeting's segments, as summarize-meeting writes it for long meetings. */
+export function segmentTurns(segments: { startMs: number; track?: Track | null; text?: string | null; status?: string | null }[]) {
+  return segments
+    .filter((s) => s.status === 'DONE' && s.text)
+    .sort((a, b) => a.startMs - b.startMs || (a.track ?? '').localeCompare(b.track ?? ''))
+    .map((s) => {
+      const seconds = Math.floor(s.startMs / 1000)
+      const time = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`
+      return { time, speaker: s.track === 'mic' ? 'Yo' : 'Ellos', text: s.text! }
+    })
 }
 
 type Block = { path: string; startMs: number; endMs: number; track: Track }
@@ -19,10 +33,12 @@ export const AUDIO_RETENTION_DAYS = 7
 function parseBlocks(items: { path: string; size?: number }[]): Block[] {
   return items
     .flatMap((item) => {
-      const match = item.path.match(/\/(\d+)-(mic|sys)\.wav$/)
+      // Recorded blocks ({startMs}-{track}.wav) or blocks cut from an uploaded file (parts/{startMs}.wav).
+      const match = item.path.match(/\/(\d+)-(mic|sys)\.wav$/) ?? item.path.match(/\/parts\/(\d+)()\.wav$/)
       if (!match || !item.size) return []
       const startMs = Number(match[1])
-      return [{ path: item.path, startMs, endMs: startMs + Math.max(0, item.size - 44) / BYTES_PER_MS, track: match[2] as Track }]
+      const track = (match[2] || 'sys') as Track
+      return [{ path: item.path, startMs, endMs: startMs + Math.max(0, item.size - 44) / BYTES_PER_MS, track }]
     })
     .sort((a, b) => a.startMs - b.startMs || a.track.localeCompare(b.track))
 }

@@ -1,12 +1,12 @@
 import type { AppSyncResolverEvent, AppSyncResolverHandler } from 'aws-lambda';
-import { ListObjectsV2Command, S3Client } from '@aws-sdk/client-s3';
+import { ListObjectsV2Command, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { ExecutionAlreadyExists, SFNClient, StartExecutionCommand } from '@aws-sdk/client-sfn';
 import { Amplify } from 'aws-amplify';
 import { generateClient } from 'aws-amplify/data';
 import { getAmplifyDataClientConfig } from '@aws-amplify/backend/function/runtime';
 import { env } from '$amplify/env/start-processing';
 import type { Schema } from '../../data/resource';
-import { MAX_CHUNKS_PER_MEETING, MAX_MEETINGS_PER_DAY } from '../shared/models';
+import { MAX_MEETINGS_PER_DAY, manifestKey, sourcePrefix } from '../shared/models';
 import { collect } from '../shared/paging';
 
 const { resourceConfig, libraryOptions } = await getAmplifyDataClientConfig(env);
@@ -16,9 +16,10 @@ const s3 = new S3Client();
 const sfn = new SFNClient();
 const AUDIO_BUCKET = process.env.AUDIO_BUCKET!;
 
-// The pipeline gives up after 15 minutes. A meeting still marked as processing well after that was left behind
-// (the pipeline ran out of time before it could record the failure), so it may be started again.
-const STUCK_AFTER_MS = 20 * 60_000;
+// The pipeline gives up after 3 hours (a 12-hour meeting fits well within that). A meeting still marked as
+// processing after that was left behind (the pipeline ran out of time before it could record the failure),
+// so it may be started again.
+const STUCK_AFTER_MS = 200 * 60_000;
 // Each retry transcribes the whole meeting again, so a meeting that keeps failing is not retried forever.
 const MAX_RETRIES = 3;
 
@@ -86,18 +87,35 @@ async function startProcessing(event: AppSyncResolverEvent<Args>): Promise<Resul
   }
 
   const prefix = `meetings/${identityId}/${meetingId}/`;
-  const listed = await s3.send(new ListObjectsV2Command({ Bucket: AUDIO_BUCKET, Prefix: prefix }));
-  const chunks = (listed.Contents ?? [])
-    .map((o) => o.Key!)
-    .filter((key) => /\/\d+-(mic|sys)\.wav$/.test(key))
-    .map((key) => ({ bucket: AUDIO_BUCKET, key }));
-  if (chunks.length === 0) {
+  const keys: string[] = [];
+  let continuationToken: string | undefined;
+  do {
+    const listed = await s3.send(new ListObjectsV2Command({ Bucket: AUDIO_BUCKET, Prefix: prefix, ContinuationToken: continuationToken }));
+    keys.push(...(listed.Contents ?? []).map((o) => o.Key!));
+    continuationToken = listed.IsTruncated ? listed.NextContinuationToken : undefined;
+  } while (continuationToken);
+
+  // A recording arrives as speech blocks; an uploaded file arrives whole, and the pipeline cuts it first.
+  const chunks = keys.filter((key) => key.slice(prefix.length).match(/^\d+-(mic|sys)\.wav$/));
+  const sourceKey = chunks.length ? null : (keys.find((key) => key.startsWith(sourcePrefix(identityId, meetingId))) ?? null);
+  if (chunks.length === 0 && !sourceKey) {
     // Nothing to transcribe will ever arrive: close the meeting instead of leaving it marked as recording.
     const errorMessage = 'No se grabó audio con voz en esta reunión.';
     await client.models.Meeting.update({ id: meetingId, status: 'ERROR', errorMessage });
     return { ok: false, error: errorMessage };
   }
-  if (chunks.length > MAX_CHUNKS_PER_MEETING) return { ok: false, error: 'La reunión supera los 60 minutos permitidos' };
+  const manifest = manifestKey(identityId, meetingId);
+  // The block list goes to S3, where Step Functions reads it: in the execution input it would cap the meeting's length.
+  if (chunks.length) {
+    await s3.send(
+      new PutObjectCommand({
+        Bucket: AUDIO_BUCKET,
+        Key: manifest,
+        Body: JSON.stringify(chunks.sort().map((key) => ({ bucket: AUDIO_BUCKET, key }))),
+        ContentType: 'application/json',
+      }),
+    );
+  }
 
   // Step Functions answers a second start with the same name and input as the first while it runs, and refuses
   // the name once that execution is over. So two calls racing for the same meeting (a double click on "Terminar")
@@ -109,7 +127,10 @@ async function startProcessing(event: AppSyncResolverEvent<Args>): Promise<Resul
     meetingId,
     owner: storedOwner,
     meetingDate: localDate(meeting.startedAt ?? meeting.createdAt, timeZone),
-    chunks,
+    identityId,
+    bucket: AUDIO_BUCKET,
+    manifestKey: manifest,
+    sourceKey,
   });
   let started = false;
   for (const name of names) {

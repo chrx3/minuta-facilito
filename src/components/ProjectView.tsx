@@ -1,16 +1,14 @@
 import { useEffect, useState } from 'react'
-import { CalendarDays, ChevronLeft, ChevronRight, Mic, Trash2 } from 'lucide-react'
+import { ChevronLeft, Mic } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { client, type Meeting, type Project } from '../lib/client'
-import { formatDateTime } from '../lib/format'
-import { deleteBlocker, hiddenIds, scheduleDelete, usePendingDeletes } from '../lib/deletes'
-import { useRecording } from '../lib/recording'
+import { hiddenIds, usePendingDeletes } from '../lib/deletes'
 import { itemVariants } from '../lib/motion'
+import { MeetingRow } from './MeetingRow'
 import { RecorderPanel } from './RecorderPanel'
 import { EmptyState } from './ui/EmptyState'
 import { ErrorState } from './ui/ErrorState'
 import { Skeleton, SkeletonGroup } from './ui/Skeleton'
-import { MeetingStatusBadge } from './ui/StatusBadges'
 
 export function ProjectView({ projectId, onOpenMeeting, onBack }: {
   projectId: string
@@ -101,46 +99,5 @@ export function ProjectView({ projectId, onOpenMeeting, onBack }: {
         </div>
       </div>
     </section>
-  )
-}
-
-function MeetingRow({ meeting, onOpen }: { meeting: Meeting; onOpen: () => void }) {
-  const recording = useRecording()
-  const [blocker, setBlocker] = useState<string | null>(null)
-
-  function requestDelete() {
-    const reason = deleteBlocker(meeting, recording.phase === 'idle' ? null : recording.meetingId)
-    if (reason) setBlocker(reason)
-    else scheduleDelete({ id: meeting.id, kind: 'meeting', title: meeting.title })
-  }
-
-  return (
-    <>
-      <div className="meeting-row">
-        <button className="row-button" onClick={onOpen}>
-          <span className="row-tile"><Mic className="icon" size={18} aria-hidden="true" /></span>
-          <span className="row-main">
-            <strong>{meeting.title}</strong>
-            <span className="meta row-date"><CalendarDays className="icon" size={13} aria-hidden="true" />{formatDateTime(meeting.createdAt)}</span>
-          </span>
-          <MeetingStatusBadge status={meeting.status} />
-          <ChevronRight className="icon row-arrow" size={18} aria-hidden="true" />
-        </button>
-        <button
-          className="icon-btn meeting-delete"
-          onClick={requestDelete}
-          aria-label={`Eliminar la reunión ${meeting.title}`}
-          title="Eliminar reunión"
-        >
-          <Trash2 className="icon" size={16} aria-hidden="true" />
-        </button>
-      </div>
-      {blocker && (
-        <div className="meeting-confirm" role="status">
-          <span className="hint">{blocker}</span>
-          <button className="small" onClick={() => setBlocker(null)}>Entendido</button>
-        </div>
-      )}
-    </>
   )
 }

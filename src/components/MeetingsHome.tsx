@@ -1,16 +1,16 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
-import { CalendarDays, ChevronRight, Clock, Folder, LoaderCircle, Mic, TriangleAlert, Upload } from 'lucide-react'
-import { motion } from 'motion/react'
+import { Folder, LoaderCircle, Mic, TriangleAlert, Upload } from 'lucide-react'
+import { AnimatePresence, motion } from 'motion/react'
 import { client, type Meeting, type Project } from '../lib/client'
 import { UPLOAD_ACCEPT } from '../lib/audio'
-import { formatDateTime, formatDuration } from '../lib/format'
 import { getDefaultProjectId } from '../lib/projects'
+import { hiddenIds, usePendingDeletes } from '../lib/deletes'
 import { uploadRecordingFile, useRecording } from '../lib/recording'
 import { itemVariants } from '../lib/motion'
 import { EmptyState } from './ui/EmptyState'
 import { ErrorState } from './ui/ErrorState'
 import { Skeleton, SkeletonGroup } from './ui/Skeleton'
-import { MeetingStatusBadge } from './ui/StatusBadges'
+import { MeetingRow } from './MeetingRow'
 
 const ALL_PROJECTS = ''
 
@@ -52,7 +52,9 @@ export function MeetingsHome({ onOpenMeeting, onGoToRecord }: {
   }, [attempt])
 
   const projectName = useMemo(() => new Map(projects.map((p) => [p.id, p.name])), [projects])
-  const visibleMeetings = filterProjectId ? meetings.filter((m) => m.projectId === filterProjectId) : meetings
+  // Meetings being deleted (inside the undo window) leave the list right away.
+  const hidden = hiddenIds(usePendingDeletes(), 'meeting')
+  const visibleMeetings = meetings.filter((m) => !hidden.has(m.id) && (!filterProjectId || m.projectId === filterProjectId))
 
   async function handleFile(file: File | undefined) {
     if (!file || phase !== 'idle') return
@@ -211,34 +213,25 @@ export function MeetingsHome({ onOpenMeeting, onGoToRecord }: {
         </EmptyState>
       ) : (
         <ul className="list">
-          {visibleMeetings.map((m, index) => {
-            const duration = m.durationSec ? formatDuration(Math.round(m.durationSec)) : null
-            return (
-              <motion.li key={m.id} custom={index} variants={itemVariants} initial="initial" animate="animate">
-                <button type="button" className="row-button" onClick={() => onOpenMeeting(m.projectId, m.id)}>
-                  <span className="row-tile"><Mic className="icon" size={18} aria-hidden="true" /></span>
-                  <span className="row-main">
-                    <strong>{m.title}</strong>
-                    <span className="meta row-date">
-                      <span>{projectName.get(m.projectId) ?? 'Sin proyecto'}</span>
-                      <span aria-hidden="true">·</span>
-                      <CalendarDays className="icon" size={13} aria-hidden="true" />
-                      <span>{formatDateTime(m.createdAt)}</span>
-                      {duration && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <Clock className="icon" size={13} aria-hidden="true" />
-                          <span className="num">{duration}</span>
-                        </>
-                      )}
-                    </span>
-                  </span>
-                  <MeetingStatusBadge status={m.status} />
-                  <ChevronRight className="icon row-arrow" size={18} aria-hidden="true" />
-                </button>
+          <AnimatePresence initial={false}>
+            {visibleMeetings.map((m, index) => (
+              <motion.li
+                key={m.id}
+                custom={index}
+                variants={itemVariants}
+                initial="initial"
+                animate="animate"
+                exit={{ opacity: 0, height: 0, transition: { duration: 0.18 } }}
+              >
+                <MeetingRow
+                  meeting={m}
+                  onOpen={() => onOpenMeeting(m.projectId, m.id)}
+                  projectName={projectName.get(m.projectId) ?? 'Sin proyecto'}
+                  showDuration
+                />
               </motion.li>
-            )
-          })}
+            ))}
+          </AnimatePresence>
         </ul>
       )}
     </section>

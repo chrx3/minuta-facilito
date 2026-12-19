@@ -3,8 +3,8 @@ import { list, remove } from 'aws-amplify/storage'
 import { client, type Meeting } from './client'
 import { dismissInterruptedMeeting } from './recording'
 
-// A meeting stuck in PROCESSING longer than this can be deleted: the pipeline gave up on it.
-const STUCK_PROCESSING_MS = 30 * 60_000
+// A meeting stuck in PROCESSING longer than this can be deleted: the pipeline (3 hours at most) gave up on it.
+const STUCK_PROCESSING_MS = 201 * 60_000
 
 /** Why a meeting cannot be deleted right now, or null when it can. */
 export function deleteBlocker(meeting: Pick<Meeting, 'id' | 'status' | 'updatedAt'>, recordingMeetingId: string | null): string | null {

@@ -15,7 +15,8 @@ Las reuniones de trabajo generan acuerdos, pero esos acuerdos suelen quedarse en
 
 ## La solución
 
-- **Graba desde el navegador, en dos pistas.** La pista «Yo» es tu micrófono y la pista «Ellos» es el audio de las demás personas. En Chrome/Edge, «Ellos» sale de compartir una pestaña o la pantalla con audio (`getDisplayMedia`); en Firefox/Safari (que no entregan audio de `getDisplayMedia`) eliges una entrada de audio, típicamente un dispositivo virtual (BlackHole en Mac, VB-Cable en Windows) al que envías el audio de la reunión. También puedes subir un archivo de audio o video, que se trata como la pista «Ellos». No hace falta instalar nada salvo, si aplica, ese dispositivo virtual.
+- **Graba desde el navegador, en dos pistas.** La pista «Yo» es tu micrófono y la pista «Ellos» es el audio de las demás personas. En Chrome/Edge, «Ellos» sale de compartir una pestaña o la pantalla con audio (`getDisplayMedia`); en otros navegadores se graba solo el micrófono. No hace falta instalar nada. Las reuniones pueden durar lo que necesiten (la grabadora se detiene sola a las 12 horas, por seguridad).
+- **Sube archivos de cualquier formato y largo.** El archivo se sube tal cual a S3 (por partes, sin decodificarlo en el navegador) y la Lambda `prepare-audio` lo convierte con ffmpeg y lo corta por pausas: m4a de iPhone, mp3, wav, ogg, opus, flac, aac, amr, wma y videos mp4, mov, webm o mkv. El procesamiento arranca solo cuando el archivo llega a S3, aunque cierres la página.
 - **El audio se corta por turnos de voz, no en trozos fijos.** En el navegador, `SpeechSegmenter` detecta habla por energía y corta tras ~0,4 s de silencio; `TurnMerger` junta tramos seguidos de la misma pista en bloques de hasta 30 s y cierra el bloque cuando habla la otra pista. Cada archivo se llama `{startMs}-{track}.wav` (track `mic` = Yo, `sys` = Ellos) y el backend ordena por `startMs` para reconstruir el orden real. Con trozos fijos de 30 s se perdía el orden Yo/Ellos (y se confundían responsables); con trozos muy cortos Voxtral alucinaba. Los bloques por turno resuelven ambas cosas (ver [`docs/arquitectura.md`](docs/arquitectura.md)).
 - **Transcripción casi en vivo, turno a turno.** Cada bloque se transcribe apenas llega a S3 (S3 → EventBridge → Lambda `live-transcribe` → Voxtral) y se guarda como `TranscriptSegment`. Mientras grabas, el panel «En vivo» de la grabadora muestra los turnos con su chip Yo/Ellos y hora, unos **2–3 s después de cada pausa** (mediana medida: 2,4 s desde que termina la subida). La página de la reunión muestra lo mismo mientras se graba en otro dispositivo (p. ej. la app de escritorio) o mientras se procesa. Al terminar, el pipeline **reutiliza** esos textos en vez de volver a llamar a Voxtral: no sube el costo y la etapa de transcripción pasa de segundos por bloque a milisegundos.
 - **También desde el teléfono.** En móvil la grabadora usa solo el micrófono del dispositivo —ideal para reuniones presenciales— y mantiene la pantalla encendida con la Wake Lock API. Si cambias de app, una grabación de respaldo sigue corriendo y al volver rellena lo que la transcripción en vivo no alcanzó a procesar; donde el sistema corta el micrófono (apps instaladas en iPhone), lo reabre al volver y dice cuánto no se grabó, en vez de inventar audio. Para estas reuniones de un solo micrófono, la minuta separa a las personas por contexto también dentro de «Yo».
@@ -32,18 +33,18 @@ Las reuniones de trabajo generan acuerdos, pero esos acuerdos suelen quedarse en
 - Aplicación desplegada: https://main.d32v0mfvwuzke0.amplifyapp.com
 - Video (4:12): https://youtu.be/hr60H-Go8ug
 - Guion del video: [`docs/guion-video.md`](docs/guion-video.md) · Resumen del proyecto: [`docs/pitch.md`](docs/pitch.md)
-- **Cuenta demo:** en la pantalla de login, el botón **«Entrar con la cuenta demo»** entra con una cuenta compartida que ya tiene datos de prueba. Es pública —cualquiera puede entrar y ver lo que hay en ella—, así que no grabes ni subas nada privado ahí. Para tus propias reuniones, crea tu cuenta con el formulario de login.
+- **Acceso:** entra con Google o crea una cuenta con tu correo. Si ya tenías cuenta con correo y entras con Google usando la misma dirección, llegas a tu misma cuenta.
 
-> Usa solo datos de prueba en la demo pública y avisa a los participantes antes de grabar.
+> Avisa a los participantes antes de grabar.
 
 ### Pruébala en 2 minutos
 
-1. Abre la [demo](https://main.d32v0mfvwuzke0.amplifyapp.com) y pulsa **«Entrar con la cuenta demo»**.
-2. Pulsa **«Grabar reunión»**, elige un proyecto y graba un minuto hablando de pendientes con nombres y fechas («Ana envía el informe el viernes»). Si prefieres no grabar, usa **«Subir audio o video»** con cualquier grabación corta.
+1. Abre la [app](https://main.d32v0mfvwuzke0.amplifyapp.com) y entra con Google o con tu correo.
+2. En **Reuniones**, pulsa **«Grabar reunión»** y graba un minuto hablando de pendientes con nombres y fechas («Ana envía el informe el viernes»). Si prefieres no grabar, usa **«Subir audio o video»** con cualquier grabación corta.
 3. Mientras grabas, el panel «En vivo» muestra cada turno unos segundos después de decirlo. Al terminar, la minuta de una grabación corta llega sola en menos de un minuto: resumen, decisiones, transcripción con hablantes y tareas propuestas.
-4. Revisa las propuestas y pulsa **«Añadir al tablero»**. Abre **Mi tablero** y arrastra una tarjeta a otra columna.
+4. Revisa las propuestas y pulsa **«Añadir al tablero»**. Abre **Tareas** y arrastra una tarjeta a otra columna.
 5. De vuelta en la reunión, pulsa **«Preguntar a la reunión»** y pregunta algo («¿qué quedó pendiente para Ana?»). En **Asistente**, pide «mueve la tarea del informe a En progreso y deja una nota»: la tarjeta cambia sola en el tablero.
-6. En **Agentes**, crea un token y conecta Claude Code, Cursor o cualquier cliente MCP con el comando que muestra la página.
+6. En el menú de tu avatar, **Conectar agentes de IA**: crea un token y conecta Claude Code, Cursor o cualquier cliente MCP con el comando que muestra la página.
 
 ## Arquitectura
 
@@ -142,7 +143,7 @@ Diagramas de secuencia (grabación y minuta, Asistente, MCP) y decisiones técni
 | Servicio de AWS | Para qué | Por qué este y no otro |
 |---|---|---|
 | AWS Amplify Hosting | Publica la web en una URL pública y despliega frontend + backend desde GitHub en cada push | Cero infraestructura de hosting que mantener; el repo ya define todo el backend en código (`amplify.yml` + Amplify Gen 2) |
-| Amazon Cognito | Login de usuarios con correo (más el botón «Entrar con la cuenta demo», cuenta compartida con datos de prueba configurada por entorno de build); cada identidad tiene su propia carpeta de audio | Autenticación administrada integrada con Amplify; evita guardar contraseñas y emitir tokens propios |
+| Amazon Cognito | Login con Google o con correo (un trigger `pre-sign-up` une ambas si usan la misma dirección); cada identidad tiene su propia carpeta de audio | Autenticación administrada integrada con Amplify; evita guardar contraseñas y emitir tokens propios |
 | AWS AppSync + Amazon DynamoDB (vía Amplify Data) | Modelos Project, Meeting, Task (con `sortOrder` fraccional para la posición en la columna), Activity, ApiToken, ChatMessage, VoiceNote y TranscriptSegment; suscripciones en tiempo real a la UI. También es la vía por la que el MCP y el Asistente leen y escriben (autorización IAM `allow.resource`) | El tablero, la minuta y el chat (incluidos los pasos del agente en vivo) se actualizan solos vía `observeQuery`; GraphQL con autorización por dueño (`allow.owner()`) sin escribir resolvers a mano. Escribir vía AppSync —y no directo a DynamoDB— hace que el trabajo del agente se vea en vivo en el tablero |
 | Amazon S3 | Almacena los bloques WAV de audio por turno (`{startMs}-{mic|sys}.wav`), separados por identidad de Cognito | Barato, duradero y con ciclo de vida nativo: el audio se borra a los 7 días sin código extra |
 | AWS Lambda (nueve funciones: `start-processing`, `live-transcribe`, `transcribe-chunk`, `summarize-meeting`, `issue-api-token`, `mcp-server`, `chat-send`, `chat-agent`, `transcribe-voice`) | Valida y arranca el proceso; transcribe cada bloque apenas se sube (en vivo); reutiliza esa transcripción (o transcribe lo que falte) en el pipeline; redacta la minuta con Bedrock; emite los tokens personales del MCP; sirve el servidor MCP; atiende el chat (recepción con límite diario y turno del agente asíncrono); y transcribe el dictado | Funciones cortas y de un solo propósito, escalan con el número de bloques y solo se paga por invocación |
@@ -151,7 +152,7 @@ Diagramas de secuencia (grabación y minuta, Asistente, MCP) y decisiones técni
 | Amazon Bedrock — Mistral Voxtral Small | Transcribe cada bloque por turno de hasta 30 s (voz a texto) y las notas de voz dictadas en el chat | Acepta audio WAV directamente y cuesta ~USD 0,007/hora. Amazon Transcribe está bloqueado en el plan gratuito de esta cuenta, así que Voxtral reemplaza esa pieza y además separa el costo fijo de la transcripción del costo de redacción |
 | Amazon Bedrock — gpt-oss-120b (`openai.gpt-oss-120b-1:0`, on-demand en `us-east-2`, sin perfil de inferencia `us.`) | Redacta la minuta estructurada (resumen, decisiones, hablantes por contexto, transcripción limpia y tareas) y, como `chat-agent`, responde el Asistente con bucle de herramientas. Si la reunión es muy larga o el modelo no responde a tiempo, se le pide solo resumen, decisiones y tareas | Modelo open-weight de OpenAI servido por Bedrock on-demand en `us-east-2`. Para la minuta se invoca vía Converse con temperatura 0 y `reasoning_effort: 'high'`, y la salida estructurada se fuerza con la herramienta `guardar_minuta` (con `tasks` antes de `transcript` en el esquema). Fue el mejor de los modelos probados separando hablantes, extrayendo tareas y resolviendo fechas relativas (ver [`docs/arquitectura.md`](docs/arquitectura.md)) |
 | Amazon API Gateway (HTTP API) + Lambda `mcp-server` | Expone el servidor MCP ya implementado: HTTP API `minuta-facilito-mcp`, ruta `/mcp`, con CORS y throttling de 10 rps / ráfaga 20. La URL sale como `custom.mcpUrl` de Amplify | API Gateway da una URL HTTPS pública sin servidor permanente y la Lambda MCP (Streamable HTTP sin estado) reutiliza la misma capa AppSync/DynamoDB, así el tablero ve los cambios del agente en vivo. Se prefirió este MCP propio a AgentCore Gateway por ahora: menos piezas, sin costo fijo y token personal simple (ver [`docs/arquitectura.md`](docs/arquitectura.md)) |
-| AWS Budgets | **(Control de cuenta)** Alertas de gasto | Avisa antes de que un error de configuración se convierta en factura; complementa los límites duros dentro de la app (50 reuniones/día, 60 min por reunión) |
+| AWS Budgets | **(Control de cuenta)** Alertas de gasto | Avisa antes de que un error de configuración se convierta en factura; complementa los límites duros dentro de la app (50 reuniones/día, 12 horas por reunión) |
 | Amazon CloudWatch | Logs de las Lambdas y de la máquina de estados (esta última, solo errores y con retención de 1 mes) | Diagnóstico del pipeline sin exponer el audio ni las transcripciones en los logs |
 
 > Nota sobre el estado del MCP y del Asistente: el servidor MCP (API Gateway HTTP API + Lambda `mcp-server` + token personal) **ya está implementado y probado de punta a punta** (ver la prueba E2E de arriba), y el Asistente dentro de la web también funciona: comparte las mismas 10 herramientas (`shared/agent-tools.ts`) pero actúa con la sesión de la persona, sin token personal, y firma sus notas como «Asistente». El modelo de datos refleja el trabajo de agentes: `Task.source = AGENT`, `Task.lastNote` / `Task.lastNoteBy` (el nombre del agente que escribió la nota) y `Activity` con actor `USER`/`AGENT`/`SYSTEM`; cuando una tarea cambia desde fuera (agente o Asistente), la tarjeta pulsa en violeta, muestra un aviso («Claude Code la movió», «Claude Code comentó») y la nota del agente con nombre e ícono de bot.
@@ -199,7 +200,7 @@ Precios oficiales de referencia en `us-east-2`:
 Controles de costo y abuso, aplicados del lado del servidor:
 
 - **Máximo 50 reuniones procesadas por día por usuario** (validado en `start-processing` antes de lanzar el pipeline; las reuniones en estado `RECORDING` no cuentan).
-- **Máximo 60 minutos por reunión**: la grabadora se detiene sola a los 60 min (y un archivo subido de más de 60 min se rechaza); del lado del servidor, `start-processing` acepta hasta 800 bloques por reunión (`MAX_CHUNKS_PER_MEETING`, acotado para que la lista y las transcripciones entren en el payload de 256 KB de Step Functions).
+- **Reuniones de cualquier largo, con tope de seguridad de 12 horas**: la lista de bloques vive en S3 (`manifest.json`) y la lee un Map distribuido de Step Functions; cada transcripción se guarda como `TranscriptSegment` y la minuta las lee de la tabla, así que nada que crezca con la reunión pasa por el payload de 256 KB. Las reuniones de más de ~2 horas se resumen por tramos y luego se unen. Probado con un archivo de 5 h 49 min: minuta lista en 4,4 minutos.
 - **Máximo 60 mensajes de chat por día por usuario** (validado en `chat-send` antes de guardar el mensaje y de invocar a `chat-agent`).
 - **Máximo 40 notas de voz por día por usuario, de hasta 60 s cada una** (validado en `transcribe-voice`; el audio dictado se borra al transcribirlo).
 - **Una reunión no se procesa dos veces a la vez.** El nombre de la ejecución de Step Functions lo impide; si la minuta falla, se puede reintentar hasta 3 veces con el audio ya subido.
@@ -223,7 +224,7 @@ Controles de costo y abuso, aplicados del lado del servidor:
 - **Permisos mínimos en Bedrock.** Cada Lambda solo puede invocar el modelo exacto que usa: `transcribe-chunk`, `live-transcribe` y `transcribe-voice` solo el ARN de Voxtral Small en la Región; `summarize-meeting` y `chat-agent` solo `arn:aws:bedrock:us-east-2::foundation-model/openai.gpt-oss-120b-1:0` (on-demand en `us-east-2`, sin perfil de inferencia `us.`). Sin permisos de Bedrock amplios ni de otros servicios de IA.
 - **Transcripción en vivo con permisos mínimos.** `live-transcribe` solo puede leer `meetings/*-mic.wav` y `meetings/*-sys.wav` (no las notas de voz) e invocar Voxtral; solo transcribe bloques de reuniones en `RECORDING` o `PROCESSING`, respeta el máximo de 800 bloques y escribe cada `TranscriptSegment` con el `owner` de la reunión. El dueño solo puede leer esos segmentos (`allow.owner().to(['read'])`). La primera carpeta de identidad que sube a una reunión queda asociada a sus segmentos: audio de otra identidad se ignora, y el pipeline solo reutiliza un segmento si viene de la misma carpeta que el bloque.
 - **Acceso acotado a S3 por función.** `transcribe-chunk` solo lee `meetings/*`; `start-processing` solo lista el bucket bajo ese prefijo y solo puede iniciar la máquina de estados; `transcribe-voice` solo lee y borra las notas de voz (`meetings/*/voice/*`), nunca el audio de las reuniones.
-- **Sin secretos en el repo.** Las credenciales van en el perfil de AWS local / en el entorno de Amplify; el backend se despliega por código (CDK) sin claves versionadas. Las de la cuenta demo del login se inyectan en tiempo de build y tampoco se versionan; al ser una cuenta pública de prueba, viajan en la web publicada.
+- **Sin secretos en el repo.** Las credenciales van en el perfil de AWS local / en el entorno de Amplify; el backend se despliega por código (CDK) sin claves versionadas. El cliente OAuth de Google va como secreto de Amplify (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`).
 
 ## Cómo ejecutarlo localmente
 
@@ -261,7 +262,7 @@ El despliegue está definido en [`amplify.yml`](amplify.yml):
 
 ## Compatibilidad de navegadores
 
-La pista «Ellos» tiene dos vías: compartir pestaña/pantalla con audio vía `getDisplayMedia` (solo Chrome/Edge entregan ese audio; Firefox y Safari no) o elegir una entrada de audio, típicamente un **dispositivo virtual** (BlackHole en Mac, VB-Cable en Windows) al que envías el audio de la reunión — en Mac, con un «Dispositivo de salida múltiple» para seguir escuchando, y con audífonos para no grabar dos veces a los demás. La web lista los dispositivos de entrada y marca los virtuales; cualquier navegador puede grabar el micrófono o subir un archivo.
+La pista «Ellos» sale de compartir pestaña/pantalla con audio vía `getDisplayMedia` (solo Chrome/Edge entregan ese audio; Firefox y Safari no). Cualquier navegador puede grabar el micrófono o subir un archivo.
 
 | Navegador | Yo (micrófono) | Ellos: pestaña/pantalla con audio | Ellos: dispositivo de entrada (virtual) | Subir archivo de audio/video |
 |---|---|---|---|---|
@@ -314,7 +315,7 @@ minuta-facilito/
 │   │   ├── format.ts            # Fechas, vencimientos y horas relativas
 │   │   └── markdown.tsx         # Render de la respuesta del Asistente
 │   ├── components/
-│   │   ├── LoginScreen.tsx      # Login con correo y botón «Entrar con la cuenta demo»
+│   │   ├── LoginScreen.tsx      # Login con Google o correo
 │   │   ├── RecordView.tsx       # Vista «Grabar reunión»: selector/creación de proyecto + grabadora
 │   │   ├── RecorderPanel.tsx    # Grabador Yo/Ellos (pestaña compartida o dispositivo) / subida de archivo y disparo del procesamiento
 │   │   ├── RecordingBar.tsx     # Barra flotante de la grabación en curso mientras navegas
@@ -371,7 +372,7 @@ minuta-facilito/
 - **Revocación efectiva en ≤ 30 segundos.** La autenticación del MCP cachea el token 30 s en la Lambda: un token revocado deja de responder como tarde a los 30 segundos, no al instante.
 - **Búsqueda por palabras, sin semántica.** `buscar_en_reuniones` busca términos en títulos, resúmenes, decisiones y transcripciones (sin distinguir mayúsculas ni acentos). No entiende sinónimos ni preguntas conceptuales: la búsqueda semántica con S3 Vectors o Bedrock Knowledge Bases queda como mejora.
 - **Sin OAuth (todavía).** El MCP se autentica con token personal en el header `Authorization: Bearer …`, que es lo que aceptan los clientes MCP. OAuth con Cognito es una mejora futura.
-- **Límites duros de demo:** 60 minutos por reunión (la grabadora se detiene sola) y hasta 800 bloques por reunión del lado del servidor, 50 reuniones procesadas por día por usuario, 60 mensajes de chat y 40 notas de voz (de hasta 60 s) por día por usuario, y bloques en silencio o con muy poca habla que se descartan en el navegador.
+- **Límites duros de demo:** 12 horas por reunión (la grabadora se detiene sola y un archivo más largo se rechaza), 50 reuniones procesadas por día por usuario, 60 mensajes de chat y 40 notas de voz (de hasta 60 s) por día por usuario, y bloques en silencio o con muy poca habla que se descartan en el navegador.
 - **«Ellos» por pantalla compartida solo en Chrome/Edge** (ver tabla de compatibilidad); en el resto de navegadores la vía es un dispositivo de entrada (virtual). Un archivo subido se trata como una sola pista mezclada («Ellos»).
 
 **Próximos pasos:**

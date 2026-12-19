@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { ChevronRight, Folder, FolderOpen, LoaderCircle, Plus, TextCursorInput } from 'lucide-react'
 import { motion } from 'motion/react'
 import { client, type Project } from '../lib/client'
+import { subscribeSafely } from '../lib/observe'
 import { projectHue } from '../lib/format'
 import { itemVariants } from '../lib/motion'
 import { EmptyState } from './ui/EmptyState'
@@ -20,7 +21,7 @@ export function ProjectsView({ onOpen }: { onOpen: (projectId: string) => void }
   const nameInput = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
-    const sub = client.models.Project.observeQuery().subscribe({
+    const sub = subscribeSafely(() => client.models.Project.observeQuery(), {
       next: ({ items }) => {
         setProjects([...items].sort((a, b) => a.name.localeCompare(b.name)))
         setLoaded(true)

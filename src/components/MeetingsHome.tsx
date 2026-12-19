@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
 import { Folder, LoaderCircle, Mic, TriangleAlert, Upload } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { client, type Meeting, type Project } from '../lib/client'
+import { subscribeSafely } from '../lib/observe'
 import { UPLOAD_ACCEPT } from '../lib/audio'
 import { getDefaultProjectId } from '../lib/projects'
 import { hiddenIds, usePendingDeletes } from '../lib/deletes'
@@ -34,14 +35,14 @@ export function MeetingsHome({ onOpenMeeting, onGoToRecord }: {
 
   useEffect(() => {
     const onError = () => setLoadError('Revisa tu conexión e inténtalo de nuevo.')
-    const meetingSub = client.models.Meeting.observeQuery().subscribe({
+    const meetingSub = subscribeSafely(() => client.models.Meeting.observeQuery(), {
       next: ({ items }) => {
         setMeetings([...items].sort((a, b) => b.createdAt.localeCompare(a.createdAt)))
         setLoaded(true)
       },
       error: onError,
     })
-    const projectSub = client.models.Project.observeQuery().subscribe({
+    const projectSub = subscribeSafely(() => client.models.Project.observeQuery(), {
       next: ({ items }) => setProjects([...items].sort((a, b) => a.name.localeCompare(b.name))),
       error: onError,
     })

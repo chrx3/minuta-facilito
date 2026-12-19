@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type R
 import { ArrowUp, Check, LoaderCircle, Sparkles } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { client, type ChatMessage } from '../lib/client'
+import { subscribeSafely } from '../lib/observe'
 import { Markdown } from '../lib/markdown'
 import { itemVariants } from '../lib/motion'
 import { VoiceButton } from './VoiceButton'
@@ -36,7 +37,7 @@ export function ChatPanel({ conversationId, meetingId, suggestions, placeholder,
   const inputRef = useRef<HTMLTextAreaElement>(null)
 
   useEffect(() => {
-    const sub = client.models.ChatMessage.observeQuery({ filter: { conversationId: { eq: conversationId } } }).subscribe({
+    const sub = subscribeSafely(() => client.models.ChatMessage.observeQuery({ filter: { conversationId: { eq: conversationId } } }), {
       next: ({ items }) => setMessages([...items].sort((a, b) => a.createdAt.localeCompare(b.createdAt))),
       error: () => setError('No pudimos cargar la conversación. Revisa tu conexión y vuelve a abrir esta pantalla.'),
     })

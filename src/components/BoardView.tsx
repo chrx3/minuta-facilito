@@ -28,6 +28,7 @@ import { SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { Bot, ClipboardCheck, Inbox, ListChecks, Sparkles, X } from 'lucide-react'
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react'
 import { client, TASK_COLUMNS, type Project, type Task, type TaskStatus } from '../lib/client'
+import { subscribeSafely } from '../lib/observe'
 import { EASE_OUT } from '../lib/motion'
 import { AnimatedCount } from './ui/AnimatedCount'
 import { EmptyState } from './ui/EmptyState'
@@ -287,7 +288,7 @@ export function BoardView({ onGoToProjects, onOpenMeeting }: {
 
   useEffect(() => {
     const onError = () => setLoadError('Revisa tu conexión e inténtalo de nuevo.')
-    const taskSub = client.models.Task.observeQuery().subscribe({
+    const taskSub = subscribeSafely(() => client.models.Task.observeQuery(), {
       // Proposals live on their meeting page until approved; once approved they arrive here as new tasks.
       next: ({ items, isSynced }) => {
         setProposals(items.filter(isProposal))
@@ -295,7 +296,7 @@ export function BoardView({ onGoToProjects, onOpenMeeting }: {
       },
       error: onError,
     })
-    const projectSub = client.models.Project.observeQuery().subscribe({ next: ({ items }) => setProjects([...items]), error: onError })
+    const projectSub = subscribeSafely(() => client.models.Project.observeQuery(), { next: ({ items }) => setProjects([...items]), error: onError })
     return () => {
       taskSub.unsubscribe()
       projectSub.unsubscribe()

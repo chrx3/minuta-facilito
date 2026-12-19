@@ -3,6 +3,7 @@ import { Bot, Check, Copy, KeyRound, LoaderCircle, Plug, TriangleAlert } from 'l
 import { AnimatePresence, motion } from 'motion/react'
 import outputs from '../../amplify_outputs.json'
 import { client, type ApiToken } from '../lib/client'
+import { subscribeSafely } from '../lib/observe'
 import { relativeTime } from '../lib/format'
 import { EASE_OUT, itemVariants } from '../lib/motion'
 import { EmptyState } from './ui/EmptyState'
@@ -72,7 +73,7 @@ export function AgentsView() {
   const [confirmingId, setConfirmingId] = useState<string | null>(null)
 
   useEffect(() => {
-    const sub = client.models.ApiToken.observeQuery().subscribe({
+    const sub = subscribeSafely(() => client.models.ApiToken.observeQuery(), {
       next: ({ items }) => {
         setTokens([...items].sort((a, b) => b.createdAt.localeCompare(a.createdAt)))
         setLoaded(true)

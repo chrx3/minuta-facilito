@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { AudioLines, Bot, CalendarDays, ChevronLeft, CircleCheck, FileQuestion, FileText, FolderKanban, Gavel, LoaderCircle, Mic, Square, Timer, X } from 'lucide-react'
 import { motion } from 'motion/react'
 import { client, type Meeting, type Task } from '../lib/client'
+import { subscribeSafely } from '../lib/observe'
 import { formatDateTime } from '../lib/format'
 import { itemVariants } from '../lib/motion'
 import { ChatPanel } from './ChatPanel'
@@ -52,7 +53,7 @@ export function MeetingView({ meetingId, onBack, onOpenBoard }: { meetingId: str
 
   useEffect(() => {
     const onError = () => setLoadError('Revisa tu conexión e inténtalo de nuevo.')
-    const meetingSub = client.models.Meeting.observeQuery({ filter: { id: { eq: meetingId } } }).subscribe({
+    const meetingSub = subscribeSafely(() => client.models.Meeting.observeQuery({ filter: { id: { eq: meetingId } } }), {
       next: ({ items }) => {
         setMeeting(items[0] ?? null)
         setLoaded(true)
@@ -60,7 +61,7 @@ export function MeetingView({ meetingId, onBack, onOpenBoard }: { meetingId: str
       error: onError,
     })
     // Live: proposals edited by the agent or approved here update at once.
-    const taskSub = client.models.Task.observeQuery({ filter: { meetingId: { eq: meetingId } } }).subscribe({
+    const taskSub = subscribeSafely(() => client.models.Task.observeQuery({ filter: { meetingId: { eq: meetingId } } }), {
       next: ({ items }) => setTasks([...items]),
       error: onError,
     })

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { ChevronLeft, Mic } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { client, type Meeting, type Project } from '../lib/client'
+import { subscribeSafely } from '../lib/observe'
 import { hiddenIds, usePendingDeletes } from '../lib/deletes'
 import { itemVariants } from '../lib/motion'
 import { MeetingRow } from './MeetingRow'
@@ -32,7 +33,7 @@ export function ProjectView({ projectId, onOpenMeeting, onBack }: {
         setProjectLoaded(true)
       })
       .catch(onError)
-    const sub = client.models.Meeting.observeQuery({ filter: { projectId: { eq: projectId } } }).subscribe({
+    const sub = subscribeSafely(() => client.models.Meeting.observeQuery({ filter: { projectId: { eq: projectId } } }), {
       next: ({ items }) => {
         setMeetings([...items].sort((a, b) => b.createdAt.localeCompare(a.createdAt)))
         setMeetingsLoaded(true)

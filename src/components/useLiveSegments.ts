@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { client, type TranscriptSegment } from '../lib/client'
+import { subscribeSafely } from '../lib/observe'
 import type { Track } from '../lib/audio'
 
 /** A block uploaded by this recorder, so it reads "Transcribiendo…" before its segment exists. */
@@ -15,7 +16,7 @@ export function useLiveSegments(meetingId: string | null) {
   const [segments, setSegments] = useState<TranscriptSegment[]>([])
   useEffect(() => {
     if (!meetingId) return
-    const sub = client.models.TranscriptSegment.observeQuery({ filter: { meetingId: { eq: meetingId } } }).subscribe({
+    const sub = subscribeSafely(() => client.models.TranscriptSegment.observeQuery({ filter: { meetingId: { eq: meetingId } } }), {
       next: ({ items }) => setSegments([...items]),
       error: (error) => console.warn('Live transcript unavailable', error),
     })

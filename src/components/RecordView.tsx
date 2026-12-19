@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { ChevronDown, Plus } from 'lucide-react'
 import { client, type Project } from '../lib/client'
+import { subscribeSafely } from '../lib/observe'
 import { mostRecentProjectId, getDefaultProjectId } from '../lib/projects'
 import { RecorderPanel } from './RecorderPanel'
 import { ErrorState } from './ui/ErrorState'
@@ -19,7 +20,7 @@ export function RecordView() {
   const defaultRequested = useRef(false)
 
   useEffect(() => {
-    const sub = client.models.Project.observeQuery().subscribe({
+    const sub = subscribeSafely(() => client.models.Project.observeQuery(), {
       next: ({ items, isSynced }) => {
         // The first emission can be an empty local snapshot; wait for the synced list before picking a default.
         if (!isSynced && items.length === 0) return

@@ -178,6 +178,7 @@ async function createMeeting(projectId: string, title: string) {
     title,
     status: 'RECORDING',
     startedAt: new Date().toISOString(),
+    identityId,
   })
   if (!meeting) throw new Error(errors?.[0]?.message ?? 'No se pudo crear la reunión')
   session = { meetingId: meeting.id, identityId, uploads: [] }
@@ -403,6 +404,8 @@ export async function uploadRecordingFile(projectId: string, title: string, file
       data: file,
       options: {
         contentType: file.type || 'application/octet-stream',
+        // The backend starts processing on its own when the file lands (the page may be gone by then).
+        metadata: { timezone: userTimeZone() },
         onProgress: ({ transferredBytes, totalBytes }) => set({ progress: totalBytes ? transferredBytes / totalBytes : 0 }),
       },
     }).result

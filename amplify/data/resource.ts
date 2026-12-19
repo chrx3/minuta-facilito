@@ -35,6 +35,9 @@ const schema = a.schema({
       decisions: a.string().array(),
       transcript: a.json(),
       errorMessage: a.string(),
+      // Cognito identity folder the owner uploads this meeting's audio to. Set by the owner when creating the
+      // meeting, so an upload landing in another user's folder cannot start this meeting's processing.
+      identityId: a.string(),
       tasks: a.hasMany('Task', 'meetingId'),
       // Explicit so backend functions (IAM) can write records on behalf of their owner.
       owner: a.string(),

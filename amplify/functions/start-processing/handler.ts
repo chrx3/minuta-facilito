@@ -1,5 +1,5 @@
-import type { AppSyncResolverEvent, AppSyncResolverHandler } from 'aws-lambda';
-import { ListObjectsV2Command, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import type { AppSyncResolverEvent, EventBridgeEvent } from 'aws-lambda';
+import { HeadObjectCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { ExecutionAlreadyExists, SFNClient, StartExecutionCommand } from '@aws-sdk/client-sfn';
 import { Amplify } from 'aws-amplify';
 import { generateClient } from 'aws-amplify/data';
@@ -26,15 +26,37 @@ const MAX_RETRIES = 3;
 type Args = { meetingId: string; identityId: string; timeZone?: string | null };
 type Result = { ok: boolean; error?: string };
 
-export const handler: AppSyncResolverHandler<Args, Result> = async (event) => {
+type SourceUploaded = EventBridgeEvent<'Object Created', { bucket: { name: string }; object: { key: string } }>;
+
+export const handler = async (event: AppSyncResolverEvent<Args> | SourceUploaded): Promise<Result> => {
   try {
-    return await startProcessing(event);
+    return 'detail-type' in event ? await startFromUpload(event) : await startProcessing(event);
   } catch (error) {
     // Keeps internal error details out of the answer the browser shows.
     console.error('start-processing failed', error);
     return { ok: false, error: 'No pudimos iniciar el procesamiento. Inténtalo de nuevo.' };
   }
 };
+
+/**
+ * An uploaded file starts its own processing as soon as it lands in S3: a phone that leaves the page right
+ * after the upload (or a tab the browser puts to sleep) would otherwise never send processMeeting.
+ * Whichever of the two arrives first starts the pipeline; the other finds it running.
+ */
+async function startFromUpload(event: SourceUploaded): Promise<Result> {
+  const key = decodeURIComponent(event.detail.object.key.replace(/\+/g, ' '));
+  const match = key.match(/^meetings\/([\w-]+:[\w-]+)\/([\w-]+)\/source\/[^/]+$/);
+  if (event.detail.bucket.name !== AUDIO_BUCKET || !match) return { ok: false };
+  const [, identityId, meetingId] = match;
+  const { data: meeting, errors } = await client.models.Meeting.get({ id: meetingId });
+  if (errors) console.error('Meeting.get failed', JSON.stringify(errors));
+  // Only the owner's own identity folder may start a meeting, and the stored owner must say who that is.
+  if (!meeting?.owner?.includes('::') || meeting.identityId !== identityId || meeting.status !== 'RECORDING') return { ok: false };
+  // The browser sends its time zone with the file (see uploadRecordingFile), for relative dates in the minuta.
+  const head = await s3.send(new HeadObjectCommand({ Bucket: AUDIO_BUCKET, Key: key }));
+  const [sub] = meeting.owner.split('::');
+  return startPipeline(meeting, { meetingId, identityId, storedOwner: meeting.owner, sub, timeZone: head.Metadata?.timezone });
+}
 
 // The day of the meeting where the user is. In UTC an evening meeting in America already falls on the next day,
 // and the minuta would date "mañana" a day late.
@@ -61,6 +83,13 @@ async function startProcessing(event: AppSyncResolverEvent<Args>): Promise<Resul
   if (errors) console.error('Meeting.get failed', JSON.stringify(errors));
   const ownedByCaller = meeting?.owner === caller.sub || meeting?.owner === storedOwner;
   if (!meeting || !ownedByCaller) return { ok: false, error: 'Reunión no encontrada' };
+  return startPipeline(meeting, { meetingId, identityId, storedOwner, sub: caller.sub, timeZone });
+}
+
+type MeetingRecord = { status?: string | null; updatedAt: string; startedAt?: string | null; createdAt: string };
+type Start = { meetingId: string; identityId: string; storedOwner: string; sub: string; timeZone?: string | null };
+
+async function startPipeline(meeting: MeetingRecord, { meetingId, identityId, storedOwner, sub, timeZone }: Start): Promise<Result> {
   const stuck = meeting.status === 'PROCESSING' && Date.now() - Date.parse(meeting.updatedAt) > STUCK_AFTER_MS;
   // A repeated call (a double click on "Terminar") finds the meeting already on its way.
   if (meeting.status === 'PROCESSING' && !stuck) return { ok: true };
@@ -73,7 +102,7 @@ async function startProcessing(event: AppSyncResolverEvent<Args>): Promise<Resul
   const todays = await collect(
     (nextToken) =>
       client.models.Meeting.list({
-        filter: { owner: { beginsWith: `${caller.sub}::` }, createdAt: { beginsWith: today }, status: { ne: 'RECORDING' } },
+        filter: { owner: { beginsWith: `${sub}::` }, createdAt: { beginsWith: today }, status: { ne: 'RECORDING' } },
         limit: 1000,
         nextToken,
         selectionSet: ['id'],

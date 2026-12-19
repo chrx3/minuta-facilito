@@ -97,6 +97,8 @@ startFn.addToRolePolicy(
   }),
 );
 startFn.addToRolePolicy(new iam.PolicyStatement({ actions: ['s3:PutObject'], resources: [bucket.arnForObjects('meetings/*/manifest.json')] }));
+// An uploaded file starts its processing on arrival (see start-processing): it reads the file's metadata.
+startFn.addToRolePolicy(new iam.PolicyStatement({ actions: ['s3:GetObject'], resources: [bucket.arnForObjects('meetings/*/source/*')] }));
 // prepare-audio reads the uploaded file and writes the blocks it cuts plus their list.
 prepareFn.addToRolePolicy(new iam.PolicyStatement({ actions: ['s3:GetObject'], resources: [bucket.arnForObjects('meetings/*/source/*')] }));
 prepareFn.addToRolePolicy(
@@ -144,6 +146,16 @@ new events.Rule(pipelineStack, 'LiveTranscribeRule', {
     },
   },
   targets: [new eventTargets.LambdaFunction(liveFn, { retryAttempts: 2, maxEventAge: Duration.minutes(10) })],
+});
+
+new events.Rule(pipelineStack, 'StartOnUploadRule', {
+  description: 'Starts processing a meeting when its uploaded file reaches S3',
+  eventPattern: {
+    source: ['aws.s3'],
+    detailType: ['Object Created'],
+    detail: { bucket: { name: [bucket.bucketName] }, object: { key: [{ wildcard: 'meetings/*/source/*' }] } },
+  },
+  targets: [new eventTargets.LambdaFunction(startFn, { retryAttempts: 2, maxEventAge: Duration.minutes(30) })],
 });
 
 // --- Step Functions pipeline: cut an uploaded file (if any), transcribe the blocks in parallel, then summarize ---

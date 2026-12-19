@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useAuthenticator } from '@aws-amplify/ui-react'
-import { signOut } from 'aws-amplify/auth'
+import { fetchUserAttributes, signOut } from 'aws-amplify/auth'
 import { CalendarDays, LayoutGrid, Mic, Sparkles } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { viewVariants } from './lib/motion'
@@ -49,6 +49,11 @@ function hashOf(route: Route) {
 
 export default function App() {
   const { authStatus, user } = useAuthenticator((ctx) => [ctx.authStatus, ctx.user])
+  const [email, setEmail] = useState<string | undefined>()
+  useEffect(() => {
+    if (authStatus !== 'authenticated' || user?.signInDetails?.loginId) return
+    fetchUserAttributes().then((attributes) => setEmail(attributes.email), () => setEmail(undefined))
+  }, [authStatus, user])
   const [route, setRouteState] = useState<Route>(() => routeFromHash(window.location.hash))
   const setRoute = (next: Route) => {
     window.location.hash = hashOf(next)
@@ -80,7 +85,8 @@ export default function App() {
   if (authStatus !== 'authenticated') return <LoginScreen />
 
   const inMeetings = route.name === 'meetings' || route.name === 'project' || route.name === 'meeting' || route.name === 'record'
-  const loginId = user?.signInDetails?.loginId
+  // Google sign-ins have no loginId: their email comes from the user's attributes.
+  const loginId = user?.signInDetails?.loginId ?? email
 
   const navItems: NavItem[] = [
     { key: 'meetings', label: 'Reuniones', icon: CalendarDays, active: inMeetings, go: () => setRoute({ name: 'meetings' }) },

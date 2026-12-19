@@ -47,6 +47,12 @@ export function formatClock(totalSeconds: number) {
 export function formatDuration(totalSeconds: number) {
   const seconds = Math.max(1, totalSeconds)
   if (seconds < 60) return `${seconds}\u00a0s`
+  // Past an hour the seconds are noise: "5 h 49 min".
+  if (seconds >= 3600) {
+    const hours = Math.floor(seconds / 3600)
+    const mins = Math.floor((seconds % 3600) / 60)
+    return mins ? `${hours}\u00a0h\u00a0${mins}\u00a0min` : `${hours}\u00a0h`
+  }
   const rest = seconds % 60
   const minutes = `${Math.floor(seconds / 60)}\u00a0min`
   return rest ? `${minutes}\u00a0${rest}\u00a0s` : minutes

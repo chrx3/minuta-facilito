@@ -21,7 +21,7 @@ export function segmentTurns(segments: { startMs: number; track?: Track | null; 
     .map((s) => {
       const seconds = Math.floor(s.startMs / 1000)
       const time = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`
-      return { time, speaker: s.track === 'mic' ? 'Tú' : 'Llamada', text: s.text! }
+      return { time, speaker: s.track === 'mic' ? 'Tú' : 'Participantes', text: s.text! }
     })
 }
 

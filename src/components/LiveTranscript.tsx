@@ -46,7 +46,7 @@ export function LiveTranscript({ turns, empty, className = '' }: { turns: LiveTu
       >
         {turns.map((turn) => {
           const isMe = turn.track === 'mic'
-          const chip = <span className={`speaker-chip ${isMe ? 'is-me' : 'is-them'}`}>{isMe ? 'Tú' : 'Llamada'}</span>
+          const chip = <span className={`speaker-chip ${isMe ? 'is-me' : 'is-them'}`}>{isMe ? 'Tú' : 'Participantes'}</span>
           const time = <span className="meta turn-time num">{formatClock(Math.floor(turn.startMs / 1000))}</span>
           // Different keys for pending and finished turns, so the finished one is a new node the log announces.
           return turn.text === null ? (

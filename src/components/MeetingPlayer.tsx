@@ -62,7 +62,7 @@ export function MeetingPlayerBar({ player }: { player: MeetingPlayerState }) {
               <span>{formatClock(Math.floor(positionMs / 1000))}</span>
               {currentTrack && (
                 <span className="player-now">
-                  <span className="player-now-word">Hablando:</span> <span className={`speaker-chip ${currentTrack === 'mic' ? 'is-me' : 'is-them'}`}>{currentTrack === 'mic' ? 'Tú' : 'Llamada'}</span>
+                  <span className="player-now-word">Hablando:</span> <span className={`speaker-chip ${currentTrack === 'mic' ? 'is-me' : 'is-them'}`}>{currentTrack === 'mic' ? 'Tú' : 'Participantes'}</span>
                 </span>
               )}
               <span>{formatClock(Math.floor(totalMs / 1000))}</span>
@@ -93,7 +93,7 @@ export function MeetingTranscript({ player, raw = false }: { player: MeetingPlay
         <h3><AudioLines className="icon" size={18} aria-hidden="true" />Transcripción</h3>
         <p className="speaker-legend meta">
           <span><span className="speaker-chip is-me">Tú</span> tu micrófono</span>
-          <span><span className="speaker-chip is-them">Llamada</span> los demás participantes</span>
+          <span><span className="speaker-chip is-them">Participantes</span> el resto de la reunión</span>
         </p>
         {raw && <p className="meta player-note">Reunión larga: la transcripción se muestra tal como se transcribió, sin separar a cada persona.</p>}
       </div>
@@ -107,7 +107,7 @@ export function MeetingTranscript({ player, raw = false }: { player: MeetingPlay
               <>
                 <span className="meta turn-time num">{turn.time}</span>
                 <span className="turn-body">
-                  <span className={`speaker-chip ${isMe ? 'is-me' : 'is-them'}`} title={isMe ? 'Tu micrófono' : 'Llamada: los demás participantes'}>{name}</span>
+                  <span className={`speaker-chip ${isMe ? 'is-me' : 'is-them'}`} title={isMe ? 'Tu micrófono' : 'El resto de la reunión'}>{name}</span>
                   {' '}{turn.text}
                 </span>
               </>

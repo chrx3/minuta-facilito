@@ -1,4 +1,7 @@
+import { useEffect } from 'react'
 import { Authenticator } from '@aws-amplify/ui-react'
+import { signInWithRedirect } from 'aws-amplify/auth'
+import { Hub } from 'aws-amplify/utils'
 import { FileText, ListChecks, Mic } from 'lucide-react'
 import { motion } from 'motion/react'
 import { enter } from '../lib/motion'
@@ -11,7 +14,27 @@ const FLOW = [
   { icon: ListChecks, label: 'Apruebas las tareas' },
 ]
 
+// The first Google sign-in of someone who already had an email account links both (see the pre-sign-up trigger),
+// and Cognito rejects that very attempt with this error; the second one enters the linked account.
+const LINKED_ON_FIRST_TRY = /already found an entry for username/i
+const RETRIED_KEY = 'minuta.googleLinkRetry'
+
+function useRetryLinkedGoogleSignIn() {
+  useEffect(
+    () =>
+      Hub.listen('auth', ({ payload }) => {
+        if (payload.event !== 'signInWithRedirect_failure') return
+        const message = String((payload.data as { error?: { message?: string } } | undefined)?.error?.message ?? '')
+        if (!LINKED_ON_FIRST_TRY.test(message) || sessionStorage.getItem(RETRIED_KEY)) return
+        sessionStorage.setItem(RETRIED_KEY, '1')
+        void signInWithRedirect({ provider: 'Google' })
+      }),
+    [],
+  )
+}
+
 export function LoginScreen() {
+  useRetryLinkedGoogleSignIn()
   return (
     <main className="auth-page">
       <div className="auth-bg" aria-hidden="true" />

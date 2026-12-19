@@ -7,6 +7,7 @@ import { ErrorState } from './ui/ErrorState'
 
 const NEW_PROJECT = '__new__'
 
+/** Shortcut to record a meeting from anywhere: the project defaults to the last one used, or "General". */
 export function RecordView() {
   const [projects, setProjects] = useState<Project[] | null>(null)
   const [loadError, setLoadError] = useState(false)
@@ -20,6 +21,7 @@ export function RecordView() {
   useEffect(() => {
     const sub = client.models.Project.observeQuery().subscribe({
       next: ({ items, isSynced }) => {
+        // The first emission can be an empty local snapshot; wait for the synced list before picking a default.
         if (!isSynced && items.length === 0) return
         const sorted = [...items].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
         setProjects(sorted)

@@ -56,10 +56,11 @@ export function formatDateTime(iso: string) {
   return new Date(iso).toLocaleString('es', { dateStyle: 'medium', timeStyle: 'short' })
 }
 
-// Visible speaker label: stored/backend values stay 'Yo'/'Ellos', the UI says "Tú"/"Llamada".
+// Visible speaker label: stored/backend values stay 'Yo'/'Ellos'. In a transcript "Ellos" may be a call or an
+// uploaded file, so it reads "Participantes"; only the recorder's level meter, always a call, says "Llamada".
 export function speakerDisplayLabel(speaker: string) {
   if (speaker === 'Yo' || speaker === 'Tú') return 'Tú'
-  if (speaker === 'Ellos' || speaker === 'Llamada') return 'Llamada'
+  if (speaker === 'Ellos' || speaker === 'Llamada' || speaker === 'Participantes') return 'Participantes'
   return speaker
 }
 

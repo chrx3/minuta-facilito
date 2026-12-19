@@ -25,7 +25,12 @@ if [ "$ACTUAL" != "$MD5" ]; then
   exit 1
 fi
 
-tar -xJf "$TMP/ffmpeg.tar.xz" -C "$TMP" --wildcards '*/ffmpeg' 2>/dev/null || tar -xJf "$TMP/ffmpeg.tar.xz" -C "$TMP"
+# Amplify's build image has no xz binary; Python's tarfile reads .tar.xz on its own.
+if command -v xz >/dev/null; then
+  tar -xJf "$TMP/ffmpeg.tar.xz" -C "$TMP"
+else
+  python3 -c 'import sys, tarfile; tarfile.open(sys.argv[1], "r:xz").extractall(sys.argv[2])' "$TMP/ffmpeg.tar.xz" "$TMP"
+fi
 mkdir -p "$DEST"
 find "$TMP" -type f -name ffmpeg -perm -u+x -exec cp {} "$DEST/ffmpeg" \;
 chmod +x "$DEST/ffmpeg"

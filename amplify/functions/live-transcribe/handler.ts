@@ -8,6 +8,7 @@ import { env } from '$amplify/env/live-transcribe';
 import type { Schema } from '../../data/resource';
 import { MIN_CHUNK_SPEECH_SECONDS, parseChunkKey, segmentId } from '../shared/models';
 import { speechSeconds, transcribeWav } from '../shared/voxtral';
+import { storedOwner } from '../shared/owner';
 
 const { resourceConfig, libraryOptions } = await getAmplifyDataClientConfig(env);
 Amplify.configure(resourceConfig, libraryOptions);
@@ -17,12 +18,6 @@ const bedrock = new BedrockRuntimeClient();
 const AUDIO_BUCKET = process.env.AUDIO_BUCKET!;
 
 type ObjectCreated = EventBridgeEvent<'Object Created', { bucket: { name: string }; object: { key: string } }>;
-
-// The data client may return the owner as "<sub>" alone; records are stored as "<sub>::<username>".
-// Users sign in with their email, so Cognito generates a username equal to the sub.
-function storedOwner(owner: string) {
-  return owner.includes('::') ? owner : `${owner}::${owner}`;
-}
 
 // The identity folder that wrote the meeting's first segment: it owns the meeting's audio.
 async function firstIdentity(meetingId: string) {
@@ -70,7 +65,7 @@ export const handler = async (event: ObjectCreated) => {
         track,
         identityId,
         status: 'PENDING',
-        owner: storedOwner(meeting.owner),
+        owner: await storedOwner(meeting.owner),
       });
   // A concurrent invocation created it first (the create is conditional on the id not existing).
   if (!claim.data) return;

@@ -8,6 +8,7 @@ import { env } from '$amplify/env/start-processing';
 import type { Schema } from '../../data/resource';
 import { MAX_MEETINGS_PER_DAY, manifestKey, sourcePrefix } from '../shared/models';
 import { collect } from '../shared/paging';
+import { storedOwner as resolveOwner } from '../shared/owner';
 
 const { resourceConfig, libraryOptions } = await getAmplifyDataClientConfig(env);
 Amplify.configure(resourceConfig, libraryOptions);
@@ -51,11 +52,15 @@ async function startFromUpload(event: SourceUploaded): Promise<Result> {
   const { data: meeting, errors } = await client.models.Meeting.get({ id: meetingId });
   if (errors) console.error('Meeting.get failed', JSON.stringify(errors));
   // Only the owner's own identity folder may start a meeting, and the stored owner must say who that is.
-  if (!meeting?.owner?.includes('::') || meeting.identityId !== identityId || meeting.status !== 'RECORDING') return { ok: false };
+  if (!meeting?.owner || meeting.identityId !== identityId || meeting.status !== 'RECORDING') {
+    console.warn('Upload does not start a meeting', { meetingId, status: meeting?.status, sameIdentity: meeting?.identityId === identityId });
+    return { ok: false };
+  }
   // The browser sends its time zone with the file (see uploadRecordingFile), for relative dates in the minuta.
   const head = await s3.send(new HeadObjectCommand({ Bucket: AUDIO_BUCKET, Key: key }));
-  const [sub] = meeting.owner.split('::');
-  return startPipeline(meeting, { meetingId, identityId, storedOwner: meeting.owner, sub, timeZone: head.Metadata?.timezone });
+  const owner = await resolveOwner(meeting.owner);
+  const [sub] = owner.split('::');
+  return startPipeline(meeting, { meetingId, identityId, storedOwner: owner, sub, timeZone: head.Metadata?.timezone });
 }
 
 // The day of the meeting where the user is. In UTC an evening meeting in America already falls on the next day,

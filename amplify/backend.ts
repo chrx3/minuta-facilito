@@ -97,6 +97,12 @@ startFn.addToRolePolicy(
   }),
 );
 startFn.addToRolePolicy(new iam.PolicyStatement({ actions: ['s3:PutObject'], resources: [bucket.arnForObjects('meetings/*/manifest.json')] }));
+// Functions that write on behalf of a meeting's owner look up the owner's username (see shared/owner.ts).
+const userPool = backend.auth.resources.userPool;
+for (const fn of [backend.startProcessing, backend.liveTranscribe]) {
+  fn.addEnvironment('USER_POOL_ID', userPool.userPoolId);
+  fn.resources.lambda.addToRolePolicy(new iam.PolicyStatement({ actions: ['cognito-idp:ListUsers'], resources: [userPool.userPoolArn] }));
+}
 // An uploaded file starts its processing on arrival (see start-processing): it reads the file's metadata.
 startFn.addToRolePolicy(new iam.PolicyStatement({ actions: ['s3:GetObject'], resources: [bucket.arnForObjects('meetings/*/source/*')] }));
 // prepare-audio reads the uploaded file and writes the blocks it cuts plus their list.

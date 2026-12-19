@@ -140,7 +140,7 @@ export default function App() {
             {route.name === 'meeting' && (
               <MeetingView
                 meetingId={route.meetingId}
-                onBack={() => setRoute({ name: 'project', projectId: route.projectId })}
+                onBack={() => setRoute({ name: 'meetings' })}
                 onOpenBoard={() => setRoute({ name: 'board' })}
               />
             )}

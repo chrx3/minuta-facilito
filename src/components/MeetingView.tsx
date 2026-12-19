@@ -76,7 +76,7 @@ export function MeetingView({ meetingId, onBack, onOpenBoard }: { meetingId: str
     client.models.Project.get({ id: projectId }).then(({ data }) => setProjectName(data?.name ?? null), () => setProjectName(null))
   }, [projectId])
 
-  const back = <button className="link back" onClick={onBack}><ChevronLeft className="icon" size={16} aria-hidden="true" />Volver al proyecto</button>
+  const back = <button className="link back" onClick={onBack}><ChevronLeft className="icon" size={16} aria-hidden="true" />Volver a reuniones</button>
 
   if (loadError) {
     return (
@@ -210,7 +210,7 @@ function MeetingDetail({ meeting, projectName, tasks, onBack, onOpenBoard }: {
 
   return (
     <section className="meeting">
-      <button className="link back" onClick={onBack}><ChevronLeft className="icon" size={16} aria-hidden="true" />Volver al proyecto</button>
+      <button className="link back" onClick={onBack}><ChevronLeft className="icon" size={16} aria-hidden="true" />Volver a reuniones</button>
       <div className="page-head">
         <div>
           <h2>{meeting.title}</h2>

@@ -72,7 +72,7 @@ export function RecordView() {
       <div className="page-head">
         <div>
           <h2>Grabar reunión</h2>
-          <p className="page-sub">Graba y la minuta y las tareas aparecen solas al terminar.</p>
+          <p className="page-sub">Graba tu reunión: la minuta y las tareas aparecen solas al terminar.</p>
         </div>
       </div>
 

@@ -4,7 +4,7 @@
 
 Minuta Facilito es una aplicación web que graba una reunión desde el navegador, transcribe el audio con IA, redacta una minuta (resumen, decisiones, transcripción limpia y tareas con responsable y fecha) y te propone esas tareas para que las revises y las pases a un tablero personal que se actualiza en tiempo real. En la página de cada reunión puedes escuchar la grabación con la transcripción sincronizada y pedirle al agente de la reunión, escribiendo o dictando, que ajuste las propuestas. Además, un servidor MCP ya implementado permite que agentes como Claude Code trabajen sobre esas tareas y que el avance se vea en el tablero sin tocarlo a mano. Y la propia web tiene un **Asistente** (vista «Asistente») que responde sobre tus reuniones y tareas y puede crear, mover y comentar tareas conversando, usando las mismas 10 herramientas que el servidor MCP.
 
-- **Demo en vivo:** https://main.d32v0mfvwuzke0.amplifyapp.com
+- **Demo en vivo:** https://meet.chrsx3.com
 - **Video de demostración (4:12):** https://youtu.be/hr60H-Go8ug
 - **Repositorio:** https://github.com/chrx3/minuta-facilito
 - **Contexto:** hackathon de AWS de Código Facilito, Reto 5 «Productividad laboral» (entrega: 14 de diciembre de 2026). Región AWS: `us-east-2`. Todo el código se escribió durante el hackathon (primer commit: 12 de diciembre de 2026).
@@ -30,7 +30,7 @@ Las reuniones de trabajo generan acuerdos, pero esos acuerdos suelen quedarse en
 
 ## Demo
 
-- Aplicación desplegada: https://main.d32v0mfvwuzke0.amplifyapp.com
+- Aplicación desplegada: https://meet.chrsx3.com
 - Video (4:12): https://youtu.be/hr60H-Go8ug
 - Guion del video: [`docs/guion-video.md`](docs/guion-video.md) · Resumen del proyecto: [`docs/pitch.md`](docs/pitch.md)
 - **Acceso:** entra con Google o crea una cuenta con tu correo. Si ya tenías cuenta con correo y entras con Google usando la misma dirección, llegas a tu misma cuenta.
@@ -39,7 +39,7 @@ Las reuniones de trabajo generan acuerdos, pero esos acuerdos suelen quedarse en
 
 ### Pruébala en 2 minutos
 
-1. Abre la [app](https://main.d32v0mfvwuzke0.amplifyapp.com) y entra con Google o con tu correo.
+1. Abre la [app](https://meet.chrsx3.com) y entra con Google o con tu correo.
 2. En **Reuniones**, pulsa **«Grabar reunión»** y graba un minuto hablando de pendientes con nombres y fechas («Ana envía el informe el viernes»). Si prefieres no grabar, usa **«Subir audio o video»** con cualquier grabación corta.
 3. Mientras grabas, el panel «En vivo» muestra cada turno unos segundos después de decirlo. Al terminar, la minuta de una grabación corta llega sola en menos de un minuto: resumen, decisiones, transcripción con hablantes y tareas propuestas.
 4. Revisa las propuestas y pulsa **«Añadir al tablero»**. Abre **Tareas** y arrastra una tarjeta a otra columna.
